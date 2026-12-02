@@ -1,0 +1,616 @@
+"""Named staff CRM access (docs/staff-crm.md), through the real Group HQ screens.
+
+Relaunch72 is replaced by FakeRelaunch72: an httpx transport that checks the bridge signature and, like the real 0160
+bridge, resolves the signed actorEmail to that person's own CRM user and active brand membership on every call. The
+real database rules are proven in Relaunch72's own test (test/db/group-hq-staff-crm.integration.test.ts); this file
+proves Group HQ sends each person's own identity, keeps staff to the desk and their granted brands, and shows the
+named history. Synthetic people and leads only.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import uuid
+
+import httpx
+import pyotp
+import pytest
+from sqlalchemy import select
+
+from app import config
+from app.models import AuditLog, StaffBrandAccess, User
+from app.services import staff_crm
+from app.services.inbox_crm import PATH
+from tests.conftest import ADMIN_EMAIL, TEST_TOTP_SECRET, forget_last_code, login, session
+
+SECRET = "staff-desk-test-credential-" * 2
+ALICE = ("alice.staff@example.test", "Alice Staff", "KZXW6YTBOI4XG2LUMVZWC3TBNVSXI5DF")
+BOB = ("bob.staff@example.test", "Bob Staff", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U")
+NEW_PASSWORD = "a-staff-chosen-password-1"
+
+
+class FakeRelaunch72:
+    """The staff half of Relaunch72's signed bridge, in memory, for brands piuk and kp."""
+
+    def __init__(self):
+        self.workspaces = {"piuk": str(uuid.uuid4()), "kp": str(uuid.uuid4())}
+        self.owner = {"userId": str(uuid.uuid4()), "name": "Founder"}
+        self.users: dict[str, dict] = {}            # email -> {userId, name}
+        self.members = {b: {} for b in self.workspaces}   # brand -> userId -> status
+        self.contacts = {b: {} for b in self.workspaces}
+        self.senders = {b: [] for b in self.workspaces}
+        self.receipts: dict[tuple, dict] = {}
+        self.stage_ids = {name: str(uuid.uuid4()) for name in ("New", "Qualified", "Won")}
+        self.stage_names = {v: k for k, v in self.stage_ids.items()}
+        self.calls: list[dict] = []
+        self.delivered: list[dict] = []
+
+    # -- fixtures -------------------------------------------------------------------------------------------------
+    def lead(self, brand, name, *, email_consent="granted"):
+        cid = str(uuid.uuid4())
+        self.contacts[brand][cid] = {"id": cid, "name": name, "owner": None, "timeline": [], "messages": [],
+            "points": [{"id": str(uuid.uuid4()), "kind": "email", "value": f"{name.split()[0].lower()}@example.test", "consent": email_consent},
+                       {"id": str(uuid.uuid4()), "kind": "phone", "value": "+447700900123", "consent": "granted"}],
+            "opportunity": {"id": str(uuid.uuid4()), "status": "open", "stage": "New", "rowVersion": 1, "pipelineId": "p"}}
+        return cid
+
+    def inbound(self, brand, cid, sender_address, body):
+        c = self.contacts[brand][cid]
+        sender = next(s for s in self.senders[brand] if s["address"] == sender_address)
+        message = {"id": str(uuid.uuid4()), "direction": "inbound", "channel": sender["channel"], "body": body, "subject": "Question",
+                   "sender": dict(sender), "pointId": c["points"][0]["id"], "at": "2026-12-01T10:00:00Z", "status": "received"}
+        c["messages"].append(message)
+        c["timeline"].insert(0, self._event("crm.message.received", "Inbound message", None, sender=sender,
+                                            delivery={"status": "received"}, shown={"kind": "webhook", "name": "Customer (inbound)"}))
+        return message["id"]
+
+    # -- the bridge -----------------------------------------------------------------------------------------------
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        stamp, body = request.headers["X-GHQ-Timestamp"], request.content
+        expected = hmac.new(SECRET.encode(), f"{stamp}\nPOST\n{PATH}\n".encode() + body, hashlib.sha256).hexdigest()
+        if request.url.path != PATH or not hmac.compare_digest(expected, request.headers["X-GHQ-Signature"]):
+            return httpx.Response(401, json={"error": "unauthorised"})
+        data = json.loads(body)
+        self.calls.append(data)
+        brand = data["brand"]
+        if brand not in self.workspaces:
+            return httpx.Response(403, json={"error": "forbidden_scope"})
+        actor = self._actor(brand, data["actorEmail"])
+        if actor is None:
+            return httpx.Response(403, json={"error": "forbidden_scope"})
+        if data.get("actorUserId") and data["actorUserId"] != actor["userId"]:
+            return httpx.Response(409, json={"error": "actor_mismatch"})
+        try:
+            result = getattr(self, data["action"])(brand, actor, data)
+        except Refusal as refusal:
+            return httpx.Response(refusal.status, json={"error": refusal.code})
+        return httpx.Response(200, json={"brand": brand, "workspaceId": self.workspaces[brand], **result})
+
+    def _actor(self, brand, email):
+        user = self.users.get(email)
+        if user and self.members[brand].get(user["userId"]) == "active":
+            return {**user, "canManage": False}
+        if email == ADMIN_EMAIL:
+            return {**self.owner, "canManage": True}
+        return None
+
+    def _person(self, user_id, brand="piuk"):
+        if user_id == self.owner["userId"]:
+            return {"userId": user_id, "name": "Founder", "status": "active"}
+        user = next((u for u in self.users.values() if u["userId"] == user_id), None)
+        if user is None:
+            return None
+        return {"userId": user_id, "name": user["name"], "status": self.members[brand].get(user_id, "revoked")}
+
+    def _event(self, kind, subject, actor, *, shown=None, **extra):
+        return {"id": str(uuid.uuid4()), "type": kind, "channel": "crm", "at": "2026-12-02T09:00:00Z", "subject": subject, "body": None,
+                "actor": shown or self._person(actor["userId"]), "actorUserId": actor["userId"] if actor else None,
+                "sender": None, "delivery": None, "owner": None, "details": {}, **extra}
+
+    def _once(self, brand, actor, data, apply):
+        key = (brand, actor["userId"], data["commandKey"])
+        if key in self.receipts:
+            return {**self.receipts[key], "disposition": "replayed"}
+        self.receipts[key] = apply()
+        return {**self.receipts[key], "disposition": "applied"}
+
+    def _contact(self, brand, data):
+        contact = self.contacts[brand].get(data.get("contactId"))
+        if contact is None:
+            raise Refusal(404, "contact_not_found")
+        return contact
+
+    def _require_manager(self, actor):
+        if not actor["canManage"]:
+            raise Refusal(403, "owner_only")
+
+    # -- actions --------------------------------------------------------------------------------------------------
+    def staffQueue(self, brand, actor, data):
+        rows = [c for c in self.contacts[brand].values() if data.get("view", "all") == "all"
+                or (data["view"] == "mine" and c["owner"] == actor["userId"]) or (data["view"] == "unassigned" and c["owner"] is None)]
+        return {"view": data.get("view", "all"), "nextOffset": None, "leads": [{"id": c["id"], "name": c["name"], "source": "synthetic",
+                "lifecycle": "lead", "owner": self._person(c["owner"]) if c["owner"] else None, "updatedAt": None, "nextTaskAt": None,
+                "lastActivityAt": None, "opportunity": {"id": c["opportunity"]["id"], "status": c["opportunity"]["status"],
+                "stage": c["opportunity"]["stage"], "valueMinor": 0}} for c in rows]}
+
+    def staffLead(self, brand, actor, data):
+        c = self._contact(brand, data)
+        def blocked(point, channel):
+            if (channel == "email") != (point["kind"] == "email"):
+                return "channel_mismatch"
+            return "opted_out" if point["consent"] == "opted_out" else None
+        members = [self._person(uid, brand) for uid, status in self.members[brand].items() if status == "active"] + [self._person(self.owner["userId"])]
+        o = c["opportunity"]
+        return {"actor": {"userId": actor["userId"], "name": actor["name"]},
+                "contact": {"id": c["id"], "name": c["name"], "company": None, "lifecycle": "lead", "source": "synthetic",
+                            "owner": self._person(c["owner"]) if c["owner"] else None, "rowVersion": 1, "createdAt": None},
+                "points": [{**p, "isPrimary": i == 0, "blocked": {ch: blocked(p, ch) for ch in ("email", "sms", "whatsapp")}}
+                           for i, p in enumerate(c["points"])],
+                "opportunities": [{"id": o["id"], "name": "Deal", "status": o["status"], "pipelineId": "p", "stageId": self.stage_ids[o["stage"]],
+                                   "stage": o["stage"], "rowVersion": o["rowVersion"], "valueMinor": 0, "currency": "GBP", "owner": None}],
+                "stages": [{"id": self.stage_ids[s], "pipelineId": "p", "name": s, "position": i, "type": "won" if s == "Won" else "open"}
+                           for i, s in enumerate(("New", "Qualified", "Won"))],
+                "tasks": [], "timeline": [{**e, "actor": self._person(e["actorUserId"], brand)} if e.get("actorUserId") else e
+                                          for e in c["timeline"]],
+                "messages": [{**m, "queuedBy": None, "inReplyTo": None} for m in c["messages"]],
+                "members": members, "senders": [s for s in self.senders[brand] if s["status"] == "active"]}
+
+    def staffNote(self, brand, actor, data):
+        c = self._contact(brand, data)
+        def apply():
+            c["timeline"].insert(0, self._event("crm.note.added", "Note", actor, body=data["body"]))
+            return {"contactId": c["id"]}
+        return self._once(brand, actor, data, apply)
+
+    def staffCall(self, brand, actor, data):
+        c = self._contact(brand, data)
+        def apply():
+            c["timeline"].insert(0, self._event("crm.call.logged", "Call", actor, details={"outcome": data["outcome"]}))
+            return {"contactId": c["id"]}
+        return self._once(brand, actor, data, apply)
+
+    def staffAssign(self, brand, actor, data):
+        c = self._contact(brand, data)
+        target = data.get("ownerUserId")
+        if target and self.members[brand].get(target) != "active" and target != self.owner["userId"]:
+            raise Refusal(409, "assignee_unavailable")
+        def apply():
+            before = c["owner"]
+            c["owner"] = target
+            c["timeline"].insert(0, self._event("crm.contact.assigned", f"Assigned to {self._person(target)['name']}" if target else "Unassigned",
+                                                actor, owner={"from": self._person(before) if before else None,
+                                                              "to": self._person(target) if target else None}))
+            return {"contactId": c["id"], "ownerUserId": target}
+        return self._once(brand, actor, data, apply)
+
+    def staffMoveStage(self, brand, actor, data):
+        c = self._contact(brand, data)
+        o = c["opportunity"]
+        if data["expectedRowVersion"] != o["rowVersion"]:
+            raise Refusal(409, "stale_record")
+        def apply():
+            before, o["stage"], o["rowVersion"] = o["stage"], self.stage_names[data["stageId"]], o["rowVersion"] + 1
+            o["status"] = "won" if o["stage"] == "Won" else "open"
+            c["timeline"].insert(0, self._event("crm.opportunity.stage_changed", f"{before} → {o['stage']}", actor,
+                                                details={"status": o["status"]}))
+            return {"opportunityId": o["id"]}
+        return self._once(brand, actor, data, apply)
+
+    def staffAppointment(self, brand, actor, data):
+        c = self._contact(brand, data)
+        def apply():
+            c["timeline"].insert(0, self._event("crm.appointment.booked", "Appointment", actor,
+                                                details={"startsAt": data["startsAt"], "location": data["location"]}))
+            return {"contactId": c["id"]}
+        return self._once(brand, actor, data, apply)
+
+    def staffSend(self, brand, actor, data):
+        c = self._contact(brand, data)
+        if data.get("inReplyToMessageId"):
+            inbound = next((m for m in c["messages"] if m["id"] == data["inReplyToMessageId"] and m["direction"] == "inbound"), None)
+            if inbound is None:
+                raise Refusal(404, "not_found")
+            sender = inbound["sender"]
+            point = next(p for p in c["points"] if p["id"] == inbound["pointId"])
+            if data.get("senderId") and data["senderId"] != sender["id"]:
+                raise Refusal(409, "sender_mismatch")
+        else:
+            sender = next((s for s in self.senders[brand] if s["id"] == data.get("senderId") and s["status"] == "active"), None)
+            point = next((p for p in c["points"] if p["id"] == data.get("pointId")), None)
+            if sender is None:
+                raise Refusal(409, "sender_unavailable")
+            if point is None:
+                raise Refusal(404, "not_found")
+        if point["consent"] == "opted_out":
+            raise Refusal(409, "opted_out")
+        def apply():
+            message_id = str(uuid.uuid4())
+            self.delivered.append({"from": sender["address"], "to": point["value"], "body": data["body"], "by": actor["name"]})
+            c["messages"].append({"id": message_id, "direction": "outbound", "channel": sender["channel"], "body": data["body"],
+                                  "subject": data.get("subject"), "sender": dict(sender), "pointId": point["id"],
+                                  "at": "2026-12-02T09:05:00Z", "status": "test_delivered"})
+            c["timeline"].insert(0, self._event("crm.message.queued", data.get("subject") or "Message", actor, body=data["body"],
+                                                sender={k: sender[k] for k in ("id", "label", "address", "transport")},
+                                                delivery={"messageId": message_id, "status": "test_delivered"}))
+            return {"contactId": c["id"], "messageId": message_id, "senderAddress": sender["address"], "status": "test_delivered"}
+        return self._once(brand, actor, data, apply)
+
+    def staffActivity(self, brand, actor, data):
+        who = data.get("staffUserId") if actor["canManage"] else actor["userId"]
+        totals, items = {}, []
+        for c in self.contacts[brand].values():
+            for e in c["timeline"]:
+                if not e.get("actorUserId") or (who and e["actorUserId"] != who):
+                    continue
+                bucket = totals.setdefault(e["actorUserId"], {k: 0 for k in staff_crm.TOTAL_KEYS})
+                category = {"crm.message.queued": "messages", "crm.call.logged": "calls", "crm.note.added": "notes",
+                            "crm.contact.assigned": "assignments", "crm.appointment.booked": "appointments"}.get(e["type"])
+                if e["type"] == "crm.opportunity.stage_changed":
+                    category = "salesClosed" if e["details"].get("status") == "won" else "dealsProgressed"
+                if category in ("messages", "calls"):
+                    bucket["outreach"] += 1
+                bucket[category] += 1
+                items.append({"id": e["id"], "at": e["at"], "category": category, "type": e["type"], "subject": e["subject"],
+                              "contact": {"id": c["id"], "name": c["name"]}, "actor": e["actor"]})
+        return {"from": data["from"], "to": data["to"], "staffUserId": who, "truncated": False, "items": items,
+                "totals": [{"actor": self._person(uid), **counts} for uid, counts in totals.items()]}
+
+    def staffGrant(self, brand, actor, data):
+        self._require_manager(actor)
+        user = self.users.setdefault(data["email"], {"userId": str(uuid.uuid4()), "name": data.get("displayName") or data["email"]})
+        self.members[brand][user["userId"]] = "active"
+        return {"userId": user["userId"], "status": "active", "changed": True}
+
+    def staffRevoke(self, brand, actor, data):
+        self._require_manager(actor)
+        user = self.users.get(data["email"])
+        if user is None or user["userId"] not in self.members[brand]:
+            raise Refusal(404, "not_found")
+        self.members[brand][user["userId"]] = "revoked"
+        return {"userId": user["userId"], "status": "revoked", "changed": True}
+
+    def staffSenders(self, brand, actor, data):
+        return {"senders": [s for s in self.senders[brand] if actor["canManage"] or s["status"] == "active"]}
+
+    def senderSave(self, brand, actor, data):
+        self._require_manager(actor)
+        sender = {"id": str(uuid.uuid4()), "channel": data["channel"], "label": data["label"], "address": data["address"],
+                  "transport": "test", "status": "active"}
+        self.senders[brand].append(sender)
+        return {"senderId": sender["id"]}
+
+    def senderSetStatus(self, brand, actor, data):
+        self._require_manager(actor)
+        for s in self.senders[brand]:
+            if s["id"] == data["senderId"]:
+                s["status"] = data["status"]
+        return {"senderId": data["senderId"], "status": data["status"]}
+
+
+class Refusal(Exception):
+    def __init__(self, status, code):
+        super().__init__(code)
+        self.status, self.code = status, code
+
+
+@pytest.fixture
+def rl72(monkeypatch):
+    fake = FakeRelaunch72()
+    monkeypatch.setattr(config, "R72_GROUP_HQ_INBOX_SECRET", SECRET)
+    monkeypatch.setattr(config, "GHQ_STAFF_CRM_BRANDS", ("piuk", "kp"))
+    monkeypatch.setattr(staff_crm, "TRANSPORT", httpx.MockTransport(fake))
+    return fake
+
+
+def _form_key(html: str, action: str) -> str:
+    """The commandKey drawn into the form posting to `action`."""
+    form = html[html.index(f'action="{action}"'):]
+    return re.search(r'name="key" value="([^"]+)"', form).group(1)
+
+
+def _create_staff(admin, person) -> tuple[int, str]:
+    email, name, _ = person
+    r = admin.post("/team", data={"email": email, "name": name})
+    assert r.status_code == 200 and "data-one-time-password" in r.text and "Cache-Control" in r.headers
+    password = re.search(r"One-time password: <code>([^<]+)</code>", r.text).group(1)
+    with session() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        assert user.role == "staff" and user.must_change_password and user.display_name == name
+        assert password not in user.password_hash
+        return user.id, password
+
+
+def _staff_client(person, password):
+    """Sign in with the one-time password, enrol the authenticator and choose a password, as a new starter would."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    email, _, secret = person
+    c = TestClient(app, follow_redirects=False)
+    r = c.post("/login", data={"email": email, "password": password})
+    assert r.headers["location"] == "/login/code"
+    assert c.get("/login/code").status_code == 200          # enrolment page: offers a pending secret
+    with session() as db:                                    # the test stands in for the phone: adopt a known secret
+        user = db.scalar(select(User).where(User.email == email))
+        user.totp_pending_secret = secret
+        db.commit()
+    r = c.post("/login/code", data={"code": pyotp.TOTP(secret).now()})
+    assert r.status_code == 303
+    r = c.get("/desk")
+    assert r.status_code == 303 and r.headers["location"] == "/password?first=1"
+    page = c.get("/password?first=1")
+    assert "Choose your password" in page.text and "/password/keep" not in page.text
+    r = c.post("/password", data={"current_password": password, "new_password": NEW_PASSWORD, "confirm_password": NEW_PASSWORD})
+    assert r.status_code == 303 and r.headers["location"].startswith("/desk")
+    return c
+
+
+def _sign_in_again(person):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    email, _, secret = person
+    c = TestClient(app, follow_redirects=False)
+    forget_last_code(email)
+    login(c, email, NEW_PASSWORD, secret)
+    return c
+
+
+@pytest.fixture
+def team(admin_client, rl72):
+    """Alice on Prop Invest UK and KPUK, Bob on Prop Invest UK only, two senders, one synthetic lead."""
+    alice_id, alice_pw = _create_staff(admin_client, ALICE)
+    bob_id, bob_pw = _create_staff(admin_client, BOB)
+    for user_id, brand in ((alice_id, "piuk"), (alice_id, "kp"), (bob_id, "piuk")):
+        r = admin_client.post(f"/team/{user_id}/grant", data={"brand": brand})
+        assert r.status_code == 303 and "err=" not in r.headers["location"], r.headers["location"]
+    for label, address in (("Prop Invest UK", "hello@propinvest.example"), ("Prop Invest UK deals", "deals@propinvest.example")):
+        r = admin_client.post("/team/senders", data={"brand": "piuk", "channel": "email", "sender_label": label, "address": address})
+        assert "ok=" in r.headers["location"]
+    lead = rl72.lead("piuk", "Synthetic Lead")
+    alice, bob = _staff_client(ALICE, alice_pw), _staff_client(BOB, bob_pw)
+    return {"alice": alice, "bob": bob, "alice_id": alice_id, "bob_id": bob_id, "lead": lead}
+
+
+def _rl72_id(user_id, brand):
+    with session() as db:
+        return db.scalar(select(StaffBrandAccess.rl72_user_id).where(StaffBrandAccess.user_id == user_id, StaffBrandAccess.brand == brand))
+
+
+# ---- access ------------------------------------------------------------------------------------------------------
+def test_staff_reach_only_the_desk_and_their_password(team):
+    alice = team["alice"]
+    for path in ("/", "/people", "/mentees", "/crm", "/inbox", "/settings", "/team", "/team/senders", "/overview", "/operator/connections"):
+        r = alice.get(path)
+        assert r.status_code in (303, 404), path
+        if r.status_code == 303:
+            assert r.headers["location"] == "/desk", path
+    assert alice.post("/people/new", data={"email": "x@example.test"}).status_code in (403, 404, 405)
+    assert alice.post("/team", data={"email": "mallory@example.test", "name": "Mallory"}).status_code == 403
+    assert alice.post(f"/team/{team['bob_id']}/grant", data={"brand": "kp"}).status_code == 403
+    assert alice.post("/team/senders", data={"brand": "piuk", "channel": "email", "sender_label": "x", "address": "x@example.test"}).status_code == 403
+    desk = alice.get("/desk")
+    assert desk.status_code == 200 and "Prop Invest UK" in desk.text and "KPUK" in desk.text
+    assert 'href="/people"' not in desk.text and 'aria-label="Sales desk"' in desk.text
+    assert alice.get("/password").status_code == 200
+    assert alice.get("/api/territories.json").status_code == 401
+
+
+def test_staff_never_act_through_the_operator_api(team):
+    from app.services import operator_oauth_store
+    with session() as db:
+        assert operator_oauth_store._active_user(db, team["alice_id"]) is None
+        admin = db.scalar(select(User).where(User.email == ADMIN_EMAIL))
+        assert operator_oauth_store._active_user(db, admin.id) is not None
+
+
+def test_grants_resolve_each_person_to_their_own_crm_user_and_the_founder_manages(team, rl72):
+    alice_piuk, alice_kp, bob_piuk = _rl72_id(team["alice_id"], "piuk"), _rl72_id(team["alice_id"], "kp"), _rl72_id(team["bob_id"], "piuk")
+    assert alice_piuk == alice_kp == rl72.users[ALICE[0]]["userId"]
+    assert bob_piuk == rl72.users[BOB[0]]["userId"] and bob_piuk != alice_piuk
+    grants = [c for c in rl72.calls if c["action"] == "staffGrant"]
+    assert len(grants) == 3 and all(c["actorEmail"] == ADMIN_EMAIL for c in grants)
+    assert {(c["email"], c["brand"], c["displayName"]) for c in grants} == {
+        (ALICE[0], "piuk", "Alice Staff"), (ALICE[0], "kp", "Alice Staff"), (BOB[0], "piuk", "Bob Staff")}
+    with session() as db:
+        actions = {row.action for row in db.scalars(select(AuditLog))}
+    assert {"staff.create", "staff.grant", "staff.sender.save"} <= actions
+
+
+# ---- two people on one lead ---------------------------------------------------------------------------------------
+def test_two_staff_work_one_lead_under_their_own_names(team, rl72):
+    alice, bob, lead = team["alice"], team["bob"], team["lead"]
+    path = f"/desk/piuk/leads/{lead}"
+    queue = alice.get("/desk/piuk?view=unassigned")
+    assert queue.status_code == 200 and "Synthetic Lead" in queue.text
+
+    page = alice.get(path).text
+    assert "You are working as <strong data-actor>Alice Staff</strong>" in page
+    key = _form_key(page, f"{path}/note")
+    assert "ok=" in alice.post(f"{path}/note", data={"body": "Interested in a buy-to-let in Leeds.", "key": key}).headers["location"]
+    replay = alice.post(f"{path}/note", data={"body": "Interested in a buy-to-let in Leeds.", "key": key})
+    assert "Already+done" in replay.headers["location"]
+    alice.post(f"{path}/call", data={"outcome": "connected", "notes": "Booked a viewing call", "key": _form_key(page, f"{path}/call")})
+    alice_rl72 = _rl72_id(team["alice_id"], "piuk")
+    alice.post(f"{path}/assign", data={"owner": alice_rl72, "key": _form_key(page, f"{path}/assign")})
+    hello = next(s for s in rl72.senders["piuk"] if s["address"] == "hello@propinvest.example")
+    email_point = rl72.contacts["piuk"][lead]["points"][0]
+    r = alice.post(f"{path}/send", data={"route": f"{email_point['id']}:{hello['id']}", "subject": "Your enquiry",
+                                         "body": "Thanks for getting in touch.", "key": _form_key(page, f"{path}/send")})
+    assert "ok=" in r.headers["location"]
+
+    inbound = rl72.inbound("piuk", lead, "deals@propinvest.example", "Can we talk numbers?")
+    page = bob.get(path).text
+    assert "You are working as <strong data-actor>Bob Staff</strong>" in page
+    bob_rl72 = _rl72_id(team["bob_id"], "piuk")
+    r = bob.post(f"{path}/assign", data={"owner": bob_rl72, "key": _form_key(page, f"{path}/assign")})
+    assert "ok=" in r.headers["location"]
+    r = bob.post(f"{path}/reply", data={"message": inbound, "subject": "Re: Question", "body": "Yes, here are the numbers.",
+                                        "key": _form_key(page, f"{path}/reply")})
+    assert "ok=" in r.headers["location"], r.headers["location"]
+    opportunity = rl72.contacts["piuk"][lead]["opportunity"]
+    for stage in ("Qualified", "Won"):
+        page = bob.get(path).text
+        r = bob.post(f"{path}/stage", data={"opportunity": opportunity["id"], "stage": rl72.stage_ids[stage], "version": str(opportunity["rowVersion"]),
+                                            "key": _form_key(page, f"{path}/stage")})
+        assert "ok=" in r.headers["location"]
+    bob.post(f"{path}/appointment", data={"starts": "2026-12-09T14:30", "minutes": "45", "location": "Video call",
+                                          "key": _form_key(page, f"{path}/appointment")})
+
+    # Every call carried the acting person's own email and CRM user; none ran as the founder.
+    work = [c for c in rl72.calls if c["action"].startswith("staff") and c["action"] not in ("staffGrant", "staffRevoke")]
+    assert {(c["actorEmail"], c.get("actorUserId")) for c in work} == {(ALICE[0], alice_rl72), (BOB[0], bob_rl72)}
+    # The reply named only the message it answers; the business sender came from the inbound, not the form.
+    reply = next(c for c in rl72.calls if c["action"] == "staffSend" and c.get("inReplyToMessageId"))
+    assert "senderId" not in reply and "pointId" not in reply
+    assert rl72.delivered == [
+        {"from": "hello@propinvest.example", "to": "synthetic@example.test", "body": "Thanks for getting in touch.", "by": "Alice Staff"},
+        {"from": "deals@propinvest.example", "to": "synthetic@example.test", "body": "Yes, here are the numbers.", "by": "Bob Staff"}]
+
+    page = alice.get(path).text
+    by = re.findall(r"<span data-by>([^<]+)</span>", page)
+    assert by.count("Alice Staff") == 4 and by.count("Bob Staff") == 5 and "Customer (inbound)" in by
+    assert "Owner: unassigned → Alice Staff" in page and "Owner: Alice Staff → Bob Staff" in page
+    assert "Customer sees: Prop Invest UK &lt;hello@propinvest.example&gt;" in page
+    assert "Customer sees: Prop Invest UK deals &lt;deals@propinvest.example&gt;" in page
+    assert "Owner: <strong data-owner>Bob Staff</strong>" in page
+
+
+def test_opted_out_details_cannot_be_chosen_and_are_refused(team, rl72):
+    alice = team["alice"]
+    lead = rl72.lead("piuk", "Optout Person", email_consent="opted_out")
+    path = f"/desk/piuk/leads/{lead}"
+    page = alice.get(path).text
+    assert "email: opted out" in page and "blocked, opted out" in page and " disabled>" in page
+    hello = rl72.senders["piuk"][0]
+    point = rl72.contacts["piuk"][lead]["points"][0]
+    r = alice.post(f"{path}/send", data={"route": f"{point['id']}:{hello['id']}", "body": "Hi", "key": _form_key(page, f"{path}/send")})
+    assert "opted+out" in r.headers["location"] and rl72.delivered == []
+
+
+def test_disabled_sender_is_not_offered(team, rl72, admin_client):
+    hello = rl72.senders["piuk"][0]
+    r = admin_client.post(f"/team/senders/{hello['id']}/status", data={"brand": "piuk", "status": "disabled"})
+    assert "ok=" in r.headers["location"]
+    page = team["alice"].get(f"/desk/piuk/leads/{team['lead']}").text
+    assert hello["address"] not in page and "deals@propinvest.example" in page
+
+
+# ---- brand scope and revocation -----------------------------------------------------------------------------------
+def test_staff_are_blocked_from_brands_they_were_not_granted(team, rl72):
+    bob = team["bob"]
+    kp_lead = rl72.lead("kp", "Kp Lead")
+    assert bob.get("/desk/kp").status_code == 403
+    assert bob.get(f"/desk/kp/leads/{kp_lead}").status_code == 403
+    assert bob.post(f"/desk/kp/leads/{kp_lead}/note", data={"body": "x", "key": "k" * 20}).status_code == 403
+    assert "KPUK" not in bob.get("/desk/piuk").text.split("<main")[1].split("Shared queue")[0]
+    # And Relaunch72 refuses on its own, even if Group HQ's list were wrong.
+    with session() as db, pytest.raises(staff_crm.StaffCrmRefused) as refused:
+        staff_crm.call(db.get(User, team["bob_id"]), "kp", "staffLead", contactId=kp_lead)
+    assert refused.value.code == "forbidden_scope"
+    assert team["alice"].get(f"/desk/kp/leads/{kp_lead}").status_code == 200
+
+
+def test_a_forged_crm_identity_is_refused(team, rl72):
+    with session() as db:
+        alice = db.get(User, team["alice_id"])
+        with pytest.raises(staff_crm.StaffCrmRefused) as refused:
+            staff_crm.call(alice, "piuk", "staffQueue", actor_user_id=_rl72_id(team["bob_id"], "piuk"))
+    assert refused.value.code == "actor_mismatch"
+
+
+def test_revocation_blocks_new_work_and_keeps_past_activity(team, rl72, admin_client):
+    alice, bob, lead = team["alice"], team["bob"], team["lead"]
+    path = f"/desk/piuk/leads/{lead}"
+    page = alice.get(path).text
+    alice.post(f"{path}/note", data={"body": "Before I left", "key": _form_key(page, f"{path}/note")})
+    stale_key = _form_key(page, f"{path}/call")
+
+    r = admin_client.post(f"/team/{team['alice_id']}/revoke", data={"brand": "piuk"})
+    assert "ok=" in r.headers["location"]
+    with session() as db:
+        row = db.scalar(select(StaffBrandAccess).where(StaffBrandAccess.user_id == team["alice_id"], StaffBrandAccess.brand == "piuk"))
+        assert row.revoked_at is not None and row.rl72_user_id
+    assert alice.get(path).status_code == 403
+    assert alice.post(f"{path}/call", data={"outcome": "connected", "key": stale_key}).status_code == 403
+    assert alice.get("/desk/kp").status_code == 200              # her other brand is untouched
+
+    # Relaunch72 refuses as well, whatever Group HQ believes: put the local row back and try again.
+    with session() as db:
+        row = db.scalar(select(StaffBrandAccess).where(StaffBrandAccess.user_id == team["alice_id"], StaffBrandAccess.brand == "piuk"))
+        row.revoked_at = row.revoked_by_id = None
+        db.commit()
+    r = alice.post(f"{path}/call", data={"outcome": "connected", "key": stale_key})
+    assert "access+to+this+brand" in r.headers["location"]
+    assert not any(e["type"] == "crm.call.logged" for e in rl72.contacts["piuk"][lead]["timeline"])
+
+    page = bob.get(path).text
+    assert "Before I left" in page and "Alice Staff</span> <span class=\"status status-revoked\">no longer on the team" in page
+    assert f'value="{_rl72_id(team["alice_id"], "piuk")}"' not in page.split('id="owner"')[1].split("</select>")[0]
+
+
+def test_someone_leaving_is_switched_off_everywhere(team, rl72, admin_client):
+    r = admin_client.post(f"/team/{team['alice_id']}/disable")
+    assert "ok=" in r.headers["location"]
+    alice_rl72 = rl72.users[ALICE[0]]["userId"]
+    assert rl72.members["piuk"][alice_rl72] == rl72.members["kp"][alice_rl72] == "revoked"
+    assert team["alice"].get("/desk").status_code == 303           # the session is no longer accepted
+    team_page = admin_client.get("/team").text
+    assert "Switch back on" in team_page and "revoked" in team_page
+
+
+# ---- reporting ----------------------------------------------------------------------------------------------------
+def _work(team, rl72):
+    alice, bob, lead = team["alice"], team["bob"], team["lead"]
+    path = f"/desk/piuk/leads/{lead}"
+    page = alice.get(path).text
+    alice.post(f"{path}/call", data={"outcome": "no_answer", "key": _form_key(page, f"{path}/call")})
+    alice.post(f"{path}/send", data={"route": f"{rl72.contacts['piuk'][lead]['points'][0]['id']}:{rl72.senders['piuk'][0]['id']}",
+                                     "body": "Hello", "key": _form_key(page, f"{path}/send")})
+    page = bob.get(path).text
+    opportunity = rl72.contacts["piuk"][lead]["opportunity"]
+    bob.post(f"{path}/stage", data={"opportunity": opportunity["id"], "stage": rl72.stage_ids["Won"], "version": "1", "key": _form_key(page, f"{path}/stage")})
+    bob.post(f"{path}/appointment", data={"starts": "2026-12-09T10:00", "location": "Office", "key": _form_key(page, f"{path}/appointment")})
+
+
+def test_owner_filters_activity_by_staff_brand_and_date(team, rl72, admin_client):
+    _work(team, rl72)
+    r = admin_client.get("/desk/activity?from=2026-12-01&to=2026-12-02")
+    assert r.status_code == 200
+    rows = dict(re.findall(r'<tr data-person="([^"]+)">(.*?)</tr>', r.text, re.S))
+    assert set(rows) == {"Alice Staff", "Bob Staff"}
+    numbers = lambda html: [int(n) for n in re.findall(r"<td>(\d+)</td>", html)]
+    assert numbers(rows["Alice Staff"]) == [2, 1, 1, 0, 0, 0, 0, 0]
+    assert numbers(rows["Bob Staff"]) == [0, 0, 0, 1, 0, 1, 0, 0]
+    calls = [c for c in rl72.calls if c["action"] == "staffActivity"]
+    assert {c["brand"] for c in calls} == {"piuk", "kp"} and all(c["actorEmail"] == ADMIN_EMAIL for c in calls)
+    assert calls[-1]["from"].startswith("2026-12-01T00:00:00") and calls[-1]["to"].startswith("2026-12-03T00:00:00")
+
+    r = admin_client.get(f"/desk/activity?staff={team['bob_id']}&brand=piuk&from=2026-12-01&to=2026-12-02")
+    rows = dict(re.findall(r'<tr data-person="([^"]+)">(.*?)</tr>', r.text, re.S))
+    assert set(rows) == {"Bob Staff"}
+    last = rl72.calls[-1]
+    assert last["brand"] == "piuk" and last["staffUserId"] == _rl72_id(team["bob_id"], "piuk")
+    # Bob was never granted KPUK, so there is nothing to ask KPUK about him.
+    assert not any(c["action"] == "staffActivity" and c["brand"] == "kp" and c.get("staffUserId") for c in rl72.calls)
+
+
+def test_staff_see_only_their_own_activity(team, rl72):
+    _work(team, rl72)
+    r = team["bob"].get("/desk/activity")
+    assert r.status_code == 200 and "My activity" in r.text and 'name="staff"' not in r.text
+    rows = dict(re.findall(r'<tr data-person="([^"]+)">(.*?)</tr>', r.text, re.S))
+    assert set(rows) == {"Bob Staff"}
+    bob_calls = [c for c in rl72.calls if c["action"] == "staffActivity" and c["actorEmail"] == BOB[0]]
+    assert [c["brand"] for c in bob_calls] == ["piuk"] and all(c.get("actorUserId") for c in bob_calls)
+
+
+def test_founder_still_reaches_everything_and_desk_without_connection(admin_client, monkeypatch):
+    monkeypatch.setattr(config, "R72_GROUP_HQ_INBOX_SECRET", "")
+    assert admin_client.get("/").status_code == 200
+    page = admin_client.get("/desk")
+    assert page.status_code == 200 and "Not connected yet" in page.text
+    assert admin_client.get("/team").status_code == 200
+    with session() as db:
+        assert db.scalar(select(User).where(User.email == ADMIN_EMAIL)).role == "admin"
+    assert TEST_TOTP_SECRET

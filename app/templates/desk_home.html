@@ -1,0 +1,23 @@
+{% extends "app_base.html" %}
+{% set title = "Sales desk | Group HQ" %}
+{% block content %}
+<div class="page-title"><span class="eyebrow">Sales desk</span><h1>Your brands</h1>
+  {% if user.is_admin %}<div class="actions"><a class="btn btn-sm" href="/team">Staff &amp; senders</a> <a class="btn btn-sm" href="/desk/activity">Team activity</a></div>{% endif %}
+</div>
+{% if not configured %}<section class="panel"><strong>Not connected yet.</strong> The signed CRM connection to Relaunch72 needs setting up before anyone can work leads here.</section>{% endif %}
+{% if brands %}
+<div class="workspace-grid">
+  {% for b in brands %}
+  <article class="panel workspace-card" data-brand="{{ b }}">
+    <span class="eyebrow">{{ label(b) }}</span>
+    <h3>Leads &amp; follow-up</h3>
+    <p>Work the shared queue, call, message from the business sender, book appointments and move deals. Everything you do is recorded under your name.</p>
+    <a class="btn btn-primary" href="/desk/{{ b }}">Open {{ label(b) }} queue →</a>
+    <div class="workspace-actions"><a class="btn" href="/desk/{{ b }}?view=mine">Assigned to me</a><a class="btn" href="/desk/{{ b }}?view=unassigned">Unassigned</a></div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<section class="panel"><h2>No brands yet</h2><p>The account owner has not given you access to a brand. Ask them to add you on the Staff screen.</p></section>
+{% endif %}
+{% endblock %}

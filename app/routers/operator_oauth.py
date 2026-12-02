@@ -173,6 +173,8 @@ def consent_user(request: Request, user: User | None = Depends(current_user)) ->
         raise HTTPException(status_code=303, headers={"Location": "/login?" + urlencode({"next": target})})
     if user.must_change_password:
         raise HTTPException(status_code=303, headers={"Location": "/password?first=1"})
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Only the account owner can connect Claude to Group HQ.")
     return user
 
 
@@ -403,7 +405,7 @@ def acting_user(db: Session, authorization: str | None) -> User | None:
         return None
     if config.operator_static_token_configured() and hmac.compare_digest(presented.encode(), config.GHQ_OPERATOR_TOKEN.encode()):
         user = find_user_by_email(db, config.GHQ_OPERATOR_USER_EMAIL)
-        return user if user is not None and user.is_active else None
+        return user if user is not None and user.is_active and user.is_admin else None
     if tokens.configured() and OPAQUE.fullmatch(presented):
         return store.resolve(db, presented)
     return None

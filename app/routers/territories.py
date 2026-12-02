@@ -494,8 +494,8 @@ def _token_ok(request: Request) -> bool:
 def territories_export(request: Request, db: Session = Depends(get_db), user: User | None = Depends(current_user)):
     """State, district and area for every district, nothing else: no money and no band (the band is an unconfirmed
     pricing classification). An admin session or the bearer token TERRITORY_EXPORT_TOKEN (for Hello New Home's
-    proxy) is required; anything else is a 401, never a redirect."""
-    if user is None and not _token_ok(request):
+    proxy) is required; anything else (a staff login included) is a 401, never a redirect."""
+    if (user is None or not user.is_admin) and not _token_ok(request):
         return JSONResponse({"ok": False, "error": "A Group HQ session or the export bearer token is required."}, status_code=401,
                             headers={"Cache-Control": "no-store"})
     rows = _ordered(db.query(PostcodeDistrict)).with_entities(*(getattr(PostcodeDistrict, f) for f in EXPORT_FIELDS)).all()

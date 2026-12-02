@@ -27,7 +27,7 @@ SECRET = "operator-oauth-secret-synthetic-0123456789abcdef"
 CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 VERIFIER = "v" * 43
 CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).rstrip(b"=").decode()
-FOUNDER = SimpleNamespace(id=1, email="Founder@Example.test", is_active=True, must_change_password=False)
+FOUNDER = SimpleNamespace(id=1, email="Founder@Example.test", is_active=True, must_change_password=False, is_admin=True)
 
 
 def make_app(user=FOUNDER):
@@ -191,6 +191,8 @@ class OperatorOAuthTests(unittest.TestCase):
             self.assertIsNone(oauth.acting_user(Db(FOUNDER), None))
             inactive = SimpleNamespace(**{**vars(FOUNDER), "is_active": False})
             self.assertIsNone(oauth.acting_user(Db(inactive), "Bearer static-operator-token-synthetic-0123456789"))
+            staff = SimpleNamespace(**{**vars(FOUNDER), "is_admin": False})   # a sales-desk login never acts through the API
+            self.assertIsNone(oauth.acting_user(Db(staff), "Bearer static-operator-token-synthetic-0123456789"))
         access = "a" * 43
         with patch.object(store, "resolve", lambda db, token: FOUNDER if token == access else None):
             self.assertIs(oauth.acting_user(Db(None), "Bearer " + access), FOUNDER)

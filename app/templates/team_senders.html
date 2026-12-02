@@ -1,0 +1,29 @@
+{% extends "app_base.html" %}
+{% set title = "Business senders | Group HQ" %}
+{% block content %}
+<p><a href="/team">← Staff</a></p>
+<div class="page-title"><span class="eyebrow">Sales desk</span><h1>Business senders</h1>
+  <div class="actions">{% for b in brands %}<a class="btn btn-sm{% if b == brand %} btn-primary{% endif %}" href="/team/senders?brand={{ b }}">{{ label(b) }}</a> {% endfor %}</div></div>
+<section class="panel"><p>Staff send and reply only from these {{ label(brand) }} senders; the customer sees the sender, never the staff member's own address. Replies always leave from the sender the customer wrote to.</p>
+  <p class="help">This release connects senders to a test transport only: messages are recorded, not delivered to a real inbox or phone.</p></section>
+{% if problem %}<div class="flash flash-err">{{ problem }}</div>{% endif %}
+<section class="panel mt-2"><h2>{{ label(brand) }} senders</h2>
+  {% if senders %}
+  <div class="table-scroll"><table class="data">
+    <thead><tr><th>Customer sees</th><th>Channel</th><th>Transport</th><th>Status</th><th></th></tr></thead>
+    <tbody>{% for s in senders %}<tr data-sender="{{ s.address }}"><td><strong>{{ s.label }}</strong><br><span class="help">{{ s.address }}</span></td><td>{{ s.channel }}</td><td>{{ s.transport }}</td>
+      <td><span class="status status-{{ 'active' if s.status == 'active' else 'ended' }}">{{ s.status }}</span></td>
+      <td><form method="post" action="/team/senders/{{ s.id }}/status"><input type="hidden" name="brand" value="{{ brand }}"><input type="hidden" name="status" value="{{ 'disabled' if s.status == 'active' else 'active' }}">
+        <button class="btn btn-ghost btn-sm" type="submit">{{ "Switch off" if s.status == "active" else "Switch on" }}</button></form></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">No senders yet.</p>{% endif %}
+</section>
+<section class="panel mt-2"><h2>Add or update a sender</h2>
+  <form method="post" action="/team/senders" class="form form-narrow"><input type="hidden" name="brand" value="{{ brand }}">
+    <div class="field"><label for="channel">Channel</label><select id="channel" name="channel"><option value="email">Email</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option></select></div>
+    <div class="field"><label for="sender_label">Name the customer sees</label><input id="sender_label" name="sender_label" required maxlength="120" placeholder="{{ label(brand) }}"></div>
+    <div class="field"><label for="address">Email address or number</label><input id="address" name="address" required maxlength="320" placeholder="hello@brand.example or +447700900123"></div>
+    <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Save sender</button></div>
+  </form>
+</section>
+{% endblock %}
