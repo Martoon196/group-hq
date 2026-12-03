@@ -445,7 +445,7 @@ def _rl72_id(user_id, brand):
 
 
 # ---- access ------------------------------------------------------------------------------------------------------
-def test_staff_reach_only_the_desk_and_their_password(team):
+def test_staff_reach_only_the_desk_and_their_password(team, admin_client):
     alice = team["alice"]
     for path in ("/", "/people", "/mentees", "/crm", "/inbox", "/settings", "/team", "/team/senders", "/overview", "/operator/connections"):
         r = alice.get(path)
@@ -459,6 +459,10 @@ def test_staff_reach_only_the_desk_and_their_password(team):
     desk = alice.get("/desk")
     assert desk.status_code == 200 and "Prop Invest UK" in desk.text and "KPUK" in desk.text
     assert 'href="/people"' not in desk.text and 'aria-label="Sales desk"' in desk.text
+    assert 'href="/team"' not in desk.text
+    owner_team = admin_client.get("/team")
+    assert owner_team.status_code == 200
+    assert 'href="/team" class="is-active" aria-current="page">Staff &amp; brand access</a>' in owner_team.text
     assert alice.get("/password").status_code == 200
     assert alice.get("/api/territories.json").status_code == 401
 
