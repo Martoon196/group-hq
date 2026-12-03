@@ -228,6 +228,9 @@ def _leads_page(result, brand):
 def source(db, user, thread_ticket):
     account, bound = inbox.resolve(thread_ticket, user.id, user.email, db)
     participant = bound.get("participant")
+    if account.provider == "r72_email":
+        # Relaunch72 alone attaches an email reply to a lead, by the staff email it names (0164). No manual link here.
+        raise HTTPException(409, "Email replies are attached to a lead by Relaunch72 only. Contact the customer from their lead on the sales desk.")
     if account.provider == "local":
         cached = inbox.local_thread(db, account, bound["thread"], user.id)
         if participant is not None and participant != cached.participant_id:

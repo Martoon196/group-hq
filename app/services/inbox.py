@@ -37,7 +37,7 @@ def account_brand_key(account):
 
 
 def accounts(db=None):
-    from . import inbox_r72_whatsapp
+    from . import inbox_r72_email, inbox_r72_whatsapp
     result = list(load_accounts(config.GHQ_INBOX_ACCOUNTS, os.environ))
     if db is not None:
         from dataclasses import replace
@@ -57,6 +57,9 @@ def accounts(db=None):
     whatsapp = inbox_r72_whatsapp.account()
     if whatsapp:
         result.append(whatsapp)
+    replies = inbox_r72_email.account()
+    if replies:
+        result.append(replies)
     keys = [a.key for a in result]
     if len(set(keys)) != len(keys):
         raise InboxError("invalid_account_configuration")
@@ -122,6 +125,9 @@ def snapshot(user_id, selected, brand="", channel="", *, db=None, user_email="",
             elif account.provider == "r72_whatsapp":
                 from .inbox_r72_whatsapp import WhatsAppReader
                 conversations, has_more = WhatsAppReader(account, user_email).conversations()
+            elif account.provider == "r72_email":
+                from .inbox_r72_email import EmailRepliesReader
+                conversations, has_more = EmailRepliesReader(account, user_email).conversations()
             else:
                 conversations, has_more = client(account).conversations()
             seen, result = set(), []

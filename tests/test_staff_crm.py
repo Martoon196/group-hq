@@ -49,6 +49,8 @@ class FakeRelaunch72:
         self.delivered: list[dict] = []
         # What Relaunch72 0161 reports for a send from a sender bound to the brand's email connection (first in, first out).
         self.email_outcomes: list[dict] = []
+        # Customer email replies each brand's Postmark connection received (0164), oldest first.
+        self.email_replies: dict[str, list[dict]] = {}
 
     # -- fixtures -------------------------------------------------------------------------------------------------
     def lead(self, brand, name, *, email_consent="granted"):
@@ -436,6 +438,62 @@ class FakeRelaunch72:
                   "messageStatus": d["status"], "outcome": "unconfirmed"}
         self.receipts[key] = {**result, "_payload": payload}
         return {**result, "disposition": "applied"}
+
+    # -- customer email replies (Relaunch72 0164) --------------------------------------------------------------------
+    def email_reply(self, brand, *, provider_id, rfc_id, sender, to, refs, body, subject="Re: Your viewing", name="Synthetic Customer"):
+        """Postmark's inbound webhook reaching `brand`'s own connection. The 0164 rules, simplified: attached to a lead only
+        through a reference to one of this brand's handed-over staff emails, addressed to its sender, from the address it
+        went to; each provider message and Message-ID recorded once. The real rules are proven in Relaunch72's
+        test/db/group-hq-staff-email-replies.integration.test.ts."""
+        for row in self.email_replies.setdefault(brand, []):
+            if row["_provider"] == provider_id or (rfc_id and row["_rfc"] == rfc_id):
+                return {"outcome": row["outcome"], "reason": row["reason"], "replayed": True}
+        sent = {}
+        for c in self.contacts[brand].values():
+            for m in c["messages"]:
+                if m["direction"] == "outbound" and m["channel"] == "email" and m["sender"]["transport"] == "postmark_connection" \
+                        and m["status"] in ("provider_accepted", "unconfirmed", "delivered", "failed"):
+                    sent[f"ghq-{m['id']}@{m['sender']['address'].split('@')[1]}"] = (c, m)
+        named = [sent[r] for r in refs if r in sent]
+        c = m = None
+        if not refs:
+            reason = "no_reference"
+        elif not named:
+            reason = "unknown_reference"
+        elif len({c["id"] for c, _ in named}) > 1:
+            reason = "ambiguous"
+        else:
+            c, m = named[0]
+            point = next(p for p in c["points"] if p["id"] == m["pointId"])
+            reason = ("recipient_mismatch" if m["sender"]["address"] not in to else
+                      "sender_mismatch" if sender != point["value"] else None)
+        item = next((i for i in c["timeline"] if (i.get("delivery") or {}).get("messageId") == m["id"]), None) if m else None
+        replied = {"messageId": m["id"], "contact": {"id": c["id"], "name": c["name"]}, "subject": m["subject"], "at": m["at"],
+                   "sentBy": item["actor"] if item else None,
+                   "sender": {"label": m["sender"]["label"], "address": m["sender"]["address"]}} if m else None
+        row = {"_provider": provider_id, "_rfc": rfc_id, "id": str(uuid.uuid4()), "outcome": "unmatched" if reason else "matched",
+               "reason": reason, "from": {"address": sender, "name": name}, "to": sorted(to), "subject": subject, "body": body,
+               "attachments": 0, "receivedAt": "2026-12-03T10:00:00Z", "recordedAt": "2026-12-03T10:00:01Z",
+               "contact": None, "messageId": None, "repliedTo": replied}
+        if reason is None:
+            inbound = {"id": str(uuid.uuid4()), "direction": "inbound", "channel": "email", "body": body, "subject": subject,
+                       "sender": dict(m["sender"]), "pointId": m["pointId"], "at": "2026-12-03T10:00:00Z", "status": "received"}
+            c["messages"].append(inbound)
+            c["timeline"].insert(0, self._event("crm.message.received", f"Email reply received at {m['sender']['label']}", None,
+                                                body=body, sender={k: m["sender"][k] for k in ("id", "label", "address", "transport")},
+                                                delivery={"status": "received"}, shown={"kind": "webhook", "name": "Customer (email reply)"},
+                                                replyTo={k: replied[k] for k in ("messageId", "subject", "at", "sentBy")}))
+            row.update(contact={"id": c["id"], "name": c["name"]}, messageId=inbound["id"])
+        self.email_replies[brand].append(row)
+        return {"outcome": row["outcome"], "reason": reason, "replayed": False}
+
+    def staffEmailInbound(self, brand, actor, data):
+        self._require_manager(actor)
+        outcome = data.get("outcome", "unmatched")
+        if outcome not in ("unmatched", "matched"):
+            raise Refusal(400, "invalid_request")
+        rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in reversed(self.email_replies.get(brand, []))]
+        return {"outcome": outcome, "replies": [r for r in rows if r["outcome"] == outcome]}
 
     def senderSetStatus(self, brand, actor, data):
         self._require_manager(actor)
@@ -1204,3 +1262,121 @@ def test_owner_reviews_emails_postmark_has_not_confirmed_without_resending_or_cl
     # Nothing was ever re-sent: four sends from the desk, none by a review, and no delivery recorded by the transport.
     assert len([c for c in rl72.calls if c["action"] == "staffSend"]) == sends and rl72.delivered == []
     assert all(len([m for m in rl72.contacts["kp"][h["lead"]]["messages"]]) == 1 for h in held.values())
+
+
+def test_kpuk_customer_email_replies_reach_the_right_lead_and_unmatched_replies_stay_in_the_inbox(team, rl72, admin_client):
+    """Relaunch72 0164 through Group HQ: a reply naming a KPUK staff email, sent to its sender from the address it went to,
+    is on that lead's timeline (who sent the email it answers) and can be answered from the same sender; a retried
+    delivery adds nothing; a reply Relaunch72 cannot match is shown, with the reason, only in the owner's Inbox, read-only
+    and never linked by hand; a reply received by another brand stays with that brand. Synthetic data only; nothing is
+    sent to a real customer."""
+    from urllib.parse import unquote
+    admin_client.post("/team/senders", data={"brand": "kp", "channel": "email", "sender_label": "Key Properties UK", "address": "hello@kpuk.example"})
+    hello = rl72.senders["kp"][0]
+    admin_client.post(f"/team/senders/{hello['id']}/transport", data={"brand": "kp", "transport": "postmark_connection"})
+    alice = team["alice"]
+    sent = {}
+    for name, subject in (("Reply Lead", "Your viewing"), ("Other Lead", "Your offer")):
+        lead = rl72.lead("kp", name)
+        path, point = f"/desk/kp/leads/{lead}", rl72.contacts["kp"][lead]["points"][0]
+        page = alice.get(path).text
+        alice.post(f"{path}/send", data={"route": f"{point['id']}:{hello['id']}", "subject": subject, "body": "Details inside.",
+                                         "key": _form_key(page, f"{path}/send")})
+        message = rl72.contacts["kp"][lead]["messages"][-1]
+        sent[name] = {"lead": lead, "path": path, "address": point["value"], "ref": f"ghq-{message['id']}@kpuk.example"}
+    reply_lead, other = sent["Reply Lead"], sent["Other Lead"]
+    # Prop Invest UK's own brand email, for the other-brand case.
+    admin_client.post("/team/senders", data={"brand": "piuk", "channel": "email", "sender_label": "PIUK", "address": "hello@piuk.example"})
+    received = lambda path: re.findall(r'data-event="crm\.message\.received"', alice.get(path).text)
+
+    # 1. Matched: on Reply Lead's timeline, beside the email it answers and who sent it.
+    first = {"provider_id": str(uuid.uuid4()), "rfc_id": "<reply-1@mail.example.test>", "sender": reply_lead["address"],
+             "to": ["hello@kpuk.example"], "refs": [reply_lead["ref"]], "body": "Tuesday at 10 works for me."}
+    assert rl72.email_reply("kp", **first) == {"outcome": "matched", "reason": None, "replayed": False}
+    page = alice.get(reply_lead["path"]).text
+    assert len(received(reply_lead["path"])) == 1 and received(other["path"]) == []
+    assert "Email reply received at Key Properties UK" in page and "Tuesday at 10 works for me." in page
+    assert "In reply to “Your viewing” sent by <span data-reply-to-by>Alice Staff</span>" in page
+    assert "Customer sees: Key Properties UK &lt;hello@kpuk.example&gt; · brand email" in page
+    # Answered from the lead, from the business sender the customer wrote to, subject not doubled.
+    assert 'value="Re: Your viewing"' in page and "Re: Re:" not in page
+    inbound = rl72.contacts["kp"][reply_lead["lead"]]["messages"][-1]["id"]
+    r = alice.post(f"{reply_lead['path']}/reply", data={"message": inbound, "subject": "Re: Your viewing", "body": "See you then.",
+                                                       "key": _form_key(page, f"{reply_lead['path']}/reply")})
+    assert r.status_code == 303 and "err=" not in r.headers["location"], r.headers["location"]
+    answer = [c for c in rl72.calls if c["action"] == "staffSend"][-1]
+    assert answer["inReplyToMessageId"] == inbound and "senderId" not in answer and answer["actorEmail"] == ALICE[0]
+    assert rl72.delivered[-1]["from"] == "hello@kpuk.example" and rl72.delivered[-1]["to"] == reply_lead["address"]
+
+    # 2. Duplicate delivery: Postmark retrying the same message, or the same email again under a new provider id.
+    assert rl72.email_reply("kp", **first)["replayed"] is True
+    assert rl72.email_reply("kp", **{**first, "provider_id": str(uuid.uuid4())})["replayed"] is True
+    assert len(received(reply_lead["path"])) == 1 and len(rl72.email_replies["kp"]) == 1
+
+    # 3. Not matched with confidence: never on a lead, kept for the owner with the reason.
+    cases = {
+        "no_reference": {"sender": reply_lead["address"], "to": ["hello@kpuk.example"], "refs": [], "body": "Unthreaded question"},
+        "unknown_reference": {"sender": reply_lead["address"], "to": ["hello@kpuk.example"], "refs": ["made-up@kpuk.example"], "body": "Forged thread"},
+        "sender_mismatch": {"sender": "someone.else@example.test", "to": ["hello@kpuk.example"], "refs": [reply_lead["ref"]], "body": "Forwarded on"},
+        "recipient_mismatch": {"sender": reply_lead["address"], "to": ["sales@kpuk.example"], "refs": [reply_lead["ref"]], "body": "Wrong mailbox"},
+        "ambiguous": {"sender": reply_lead["address"], "to": ["hello@kpuk.example"], "refs": [reply_lead["ref"], other["ref"]], "body": "Two threads"},
+    }
+    for reason, case in cases.items():
+        assert rl72.email_reply("kp", provider_id=str(uuid.uuid4()), rfc_id=f"<{reason}@mail.example.test>", **case) == {
+            "outcome": "unmatched", "reason": reason, "replayed": False}
+    assert len(received(reply_lead["path"])) == 1 and received(other["path"]) == []
+
+    # 4. Another brand: a reply to the KPUK email that reaches Prop Invest UK's connection is that brand's, unmatched there.
+    assert rl72.email_reply("piuk", provider_id=str(uuid.uuid4()), rfc_id="<other-brand@mail.example.test>", sender=reply_lead["address"],
+                            to=["hello@piuk.example"], refs=[reply_lead["ref"]], body="Sent to the wrong brand")["reason"] == "unknown_reference"
+    assert len(received(reply_lead["path"])) == 1
+
+    # The owner's Inbox: one read-only conversation per unmatched KPUK reply, nothing from the other brand or the matched one.
+    page = admin_client.get("/inbox?account=kp-email-replies")
+    assert page.status_code == 200, page.text
+    tickets = [unquote(t) for t in re.findall(r'href="/inbox\?account=kp-email-replies&amp;thread=([^"]+)"', page.text)]
+    assert len(tickets) == 5
+    assert "Sent to the wrong brand" not in page.text and "Tuesday at 10" not in page.text
+    assert "Key Properties UK · Email replies to check" in page.text
+    seen = {}
+    for ticket in tickets:
+        view = admin_client.get("/inbox", params={"account": "kp-email-replies", "thread": ticket})
+        assert view.status_code == 200
+        reason = re.search(r'data-email-reason="([a-z_]+)"', view.text).group(1)
+        seen[reason] = view.text
+        assert cases[reason]["body"] in view.text
+        assert 'action="/inbox/reply"' not in view.text and 'action="/inbox/crm"' not in view.text
+        assert "cannot be answered from the Inbox" in view.text
+    assert set(seen) == set(cases)
+    assert "It came from a different address" in seen["sender_mismatch"] and "someone.else@example.test" in seen["sender_mismatch"]
+    assert "It names our email “Your viewing” sent by Alice Staff" in seen["sender_mismatch"]
+    assert f'href="/desk/kp/leads/{reply_lead["lead"]}"' in seen["recipient_mismatch"]
+    assert "It does not name any email we sent" in seen["no_reference"] and "data-email-names" not in seen["no_reference"]
+    # The Inbox's CRM link is refused for these replies, even posted directly: only Relaunch72 attaches a reply to a lead.
+    r = admin_client.post("/inbox/crm", data={"thread_ticket": tickets[0], "brand": "kp", "display_name": "Anyone"})
+    assert r.status_code == 409 and all(c["action"] not in ("link", "create") for c in rl72.calls)
+    reads = [c for c in rl72.calls if c["action"] == "staffEmailInbound"]
+    assert reads and all(c["brand"] == "kp" and c["actorEmail"] == ADMIN_EMAIL and c["outcome"] == "unmatched" for c in reads)
+
+    # Staff never see the list: no Inbox, and the bridge refuses them as well.
+    assert alice.get("/inbox?account=kp-email-replies").status_code in (303, 403)
+    with pytest.raises(StaffCrmRefused) as refused:
+        with session() as db:
+            staff_crm.call(db.scalar(select(User).where(User.email == ALICE[0])), "kp", "staffEmailInbound")
+    assert refused.value.code == "owner_only"
+    # A Relaunch72 without 0164 yet: the Inbox says the account needs setting up and shows no replies; nothing breaks.
+    def not_yet(brand, actor, data):
+        raise Refusal(400, "invalid_action")
+    rl72.staffEmailInbound = not_yet
+    page = admin_client.get("/inbox?account=kp-email-replies").text
+    assert "<strong>Key Properties UK · Email replies to check:</strong>\nConnection needs setting up." in page
+    assert "kp-email-replies&amp;thread=" not in page
+    # An answer that claims a reply is attached to a lead is not shown as unmatched: the account reports it as unreadable.
+    def attached(brand, actor, data):
+        return {"outcome": "unmatched", "replies": [{**r, "outcome": "unmatched"} for r in
+                [{k: v for k, v in row.items() if not k.startswith("_")} for row in rl72.email_replies["kp"]] if r["contact"]]}
+    rl72.staffEmailInbound = attached
+    page = admin_client.get("/inbox?account=kp-email-replies").text
+    assert "The channel returned an unreadable response." in page and "Tuesday at 10" not in page
+    # Nothing in this test reached a real address: the only deliveries are the fake's synthetic ones.
+    assert all(d["to"].endswith("@example.test") for d in rl72.delivered)

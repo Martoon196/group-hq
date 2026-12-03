@@ -23,6 +23,7 @@
         · <time>{{ when(item.at) }}</time></div>
       <div>{{ item.subject }}</div>
       {% if item.owner %}<div class="help" data-owner-change>Owner: {{ item.owner.from.name if item.owner.from else "unassigned" }} → {{ item.owner.to.name if item.owner.to else "unassigned" }}</div>{% endif %}
+      {% if item.replyTo %}<div class="help" data-reply-to>In reply to “{{ item.replyTo.subject or "(no subject)" }}”{% if item.replyTo.sentBy %} sent by <span data-reply-to-by>{{ item.replyTo.sentBy.name }}</span>{% endif %}{% if item.replyTo.at %} · {{ when(item.replyTo.at) }}{% endif %}</div>{% endif %}
       {% if item.sender %}<div class="help" data-sender>Customer sees: {{ item.sender.label }} &lt;{{ item.sender.address }}&gt;{% if item.sender.transport == "test" %} · test transport{% elif item.sender.transport == "postmark_connection" %} · brand email{% endif %}</div>{% endif %}
       {% if item.delivery %}{% set d = item.delivery %}<div class="help" data-delivery="{{ d.status }}">Delivery: <span class="status status-{{ 'active' if d.status in ('test_delivered', 'received', 'delivered', 'provider_accepted') else 'failed' if d.status == 'failed' else 'pending' }}">{{ email_status.get(d.status, d.status|replace("_", " ")) }}</span>
         {%- if d.status == "failed" and d.failureCode %}: {{ reason(d.failureCode) }}{% elif d.status == "failed" and d.error %}: {{ d.error }}{% endif %}
@@ -52,7 +53,7 @@
   <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/reply" class="form mt-1">
     <p><strong>{{ when(m.at) }}</strong> to {{ m.sender.label }} &lt;{{ m.sender.address }}&gt;: {{ m.body }}</p>
     <input type="hidden" name="message" value="{{ m.id }}"><input type="hidden" name="key" value="{{ keys.reply }}-{{ loop.index }}">
-    {% if m.channel == "email" %}<div class="field"><label for="reply-subject-{{ loop.index }}">Subject</label><input id="reply-subject-{{ loop.index }}" name="subject" maxlength="300" value="Re: {{ m.subject or '' }}"></div>{% endif %}
+    {% if m.channel == "email" %}<div class="field"><label for="reply-subject-{{ loop.index }}">Subject</label><input id="reply-subject-{{ loop.index }}" name="subject" maxlength="300" value="{{ m.subject if (m.subject or '').lower().startswith('re:') else 'Re: ' ~ (m.subject or '') }}"></div>{% endif %}
     <div class="field"><label for="reply-body-{{ loop.index }}">Reply</label><textarea id="reply-body-{{ loop.index }}" name="body" required maxlength="10000"></textarea></div>
     <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Send reply from {{ m.sender.address }}</button></div>
   </form>

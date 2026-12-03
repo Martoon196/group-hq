@@ -297,7 +297,7 @@ def test_inbox_conversations_reads_the_screens_list_with_its_filters_and_a_worki
     assert [c["account_key"] for c in conversations(mcp, label="unscanned")] == ["mhp-ig"]
 
     refused(mcp, "inbox_conversations", "Unknown inbox filter", accounts=["unknown"])
-    refused(mcp, "inbox_conversations", "Unknown inbox filter", channel="email")
+    refused(mcp, "inbox_conversations", "Unknown inbox filter", channel="sms")
     refused(mcp, "inbox_conversations", "Choose a valid business.", brand="nope")
     refused(mcp, "inbox_conversations", "Choose an inbox triage filter.", label="nope")
     refused(mcp, "inbox_conversations", "Choose a conversation type.", conversation_type="nope")

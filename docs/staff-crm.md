@@ -158,6 +158,26 @@ Needs Relaunch72 migrations `0161_group_hq_staff_email` and
   once ("Already done"); an email Postmark answered for in the meantime is
   refused with nothing recorded. Staff cannot open the screen. Needs 0163 in
   Relaunch72; without it the screen says reviews are not available yet.
+- **Customer replies** (Relaunch72 0164). Each staff email goes out with its
+  own Message-ID, and Postmark's inbound webhook posts replies to the brand's
+  own authenticated connection address. Relaunch72 attaches a reply to a lead
+  only when it names one of that brand's staff emails, is addressed to that
+  email's business sender and comes from the address the email went to. The
+  lead timeline then shows "Email reply received" with the email it answers
+  ("In reply to … sent by …"). Staff answer it from the lead, from the same
+  business sender. A retried or repeated delivery adds nothing.
+- **Email replies to check** (Inbox account `kp-email-replies`, owner only,
+  read-only). Every KPUK reply Relaunch72 could not attach with confidence
+  appears here, one conversation per reply, with the reason: it names no email
+  we sent, it names an email that is not ours, it came from another address,
+  it was not sent to our sender, or it names emails to more than one contact.
+  Where it names one of our emails, that email, who sent it and its lead are
+  shown. These replies cannot be answered or linked to a CRM contact from the
+  Inbox. Relaunch72 alone attaches replies, never by name or subject. A reply
+  that reaches another brand's connection stays with that brand. The account
+  is offered when the bridge secret is set and `kp` is in
+  `GHQ_STAFF_CRM_BRANDS`. Without 0164 in Relaunch72 it shows "Connection needs
+  setting up".
 - A verified bounce stops email to that address in the brand: the next send
   is refused with "This contact's email address bounced".
 - Relaunch72's "Connect email" now also makes and verifies the Postmark

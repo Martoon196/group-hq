@@ -103,14 +103,21 @@
       {% if can_suggest and not draft %}<small>Suggested by {{ triage.source }}. Edit before sending.</small>{% endif %}
       <textarea id="inbox-reply" name="message" rows="4" required maxlength="10000">{{ draft if draft is defined else (triage.draft if can_suggest else '') }}</textarea>
       <button type="submit" class="btn btn-primary">Send reply</button>
-    </form>{% elif account.provider == 'r72_whatsapp' and account.can_reply and not thread_error %}<p>WhatsApp replies require an eligible message from this person within the past 24 hours.</p>{% elif account.provider == 'r72_whatsapp' %}<p>Showing received WhatsApp messages. Replies from Growth HQ are unavailable for this number.</p>{% else %}<p>Replying needs a working account connection with send access.</p>{% endif %}
+    </form>{% elif account.provider == 'r72_whatsapp' and account.can_reply and not thread_error %}<p>WhatsApp replies require an eligible message from this person within the past 24 hours.</p>{% elif account.provider == 'r72_whatsapp' %}<p>Showing received WhatsApp messages. Replies from Growth HQ are unavailable for this number.</p>{% elif account.provider == 'r72_email' %}<p>This reply cannot be answered from the Inbox. Contact the customer from their lead on the sales desk.</p>{% else %}<p>Replying needs a working account connection with send access.</p>{% endif %}
     {% for r in reply_receipts %}<p class="inbox-notice">{{ r.created_at|uk }} · {% if r.state == 'queued' %}Queued for your personal connector.
       {% elif r.state == 'accepted' %}Channel accepted the reply.
       {% elif r.state == 'bridge_accepted' and account.provider == 'r72_whatsapp' %}Growth HQ recorded this reply. Its WhatsApp status appears in the conversation.
       {% elif r.state == 'bridge_accepted' %}Connector accepted the reply; delivery to the original app is not confirmed.
       {% elif r.state in ['calling','outcome_unknown'] %}Outcome unknown. Check the original app before sending again.
       {% else %}The channel refused the reply.{% endif %}</p>{% endfor %}
-    <aside class="inbox-crm"><h3>CRM</h3>
+    {% if account.provider == 'r72_email' %}<aside class="inbox-crm" data-email-reply><h3>Not attached to a lead</h3>
+    {% if email_reply %}<p data-email-reason="{{ email_reply.reason or 'unknown' }}"><strong>Why:</strong> {{ email_reply.reason_text }}</p>
+    <p class="help">From {{ email_reply.from }}{% if email_reply.to %} · to {{ email_reply.to|join(", ") }}{% endif %}<br>
+      Subject: {{ email_reply.subject or "(no subject)" }} · received {{ email_reply.received_at }}
+      {% if email_reply.attachments %}<br>{{ email_reply.attachments }} attachment{{ "" if email_reply.attachments == 1 else "s" }}, not stored here: open the mailbox to see {{ "it" if email_reply.attachments == 1 else "them" }}{% endif %}</p>
+    {% if email_reply.replied_to %}{% set rt = email_reply.replied_to %}<p data-email-names>It names our email “{{ rt.subject or "(no subject)" }}”{% if rt.sent_by %} sent by {{ rt.sent_by.name }}{% endif %}{% if rt.at %} on {{ rt.at }}{% endif %}{% if rt.sender.address %} from {{ rt.sender.label or "" }} &lt;{{ rt.sender.address }}&gt;{% endif %}{% if rt.contact %} to <a href="/desk/kp/leads/{{ rt.contact.id }}">{{ rt.contact.name or "the lead" }}</a>{% endif %}.</p>{% endif %}{% endif %}
+    <p class="inbox-notice">Relaunch72 attaches a reply to a lead only when it names one of this brand's staff emails, is addressed to the business sender that sent it and comes from the address it went to. This one did not, so it stays here for you to check. It is never attached by name or subject, and it cannot be linked by hand from the Inbox. If it belongs to a lead, contact the customer from that lead on the sales desk.</p></aside>
+    {% else %}<aside class="inbox-crm"><h3>CRM</h3>
     <form method="post" action="/inbox/organise" class="card">
       <input type="hidden" name="thread_ticket" value="{{ thread_ticket }}">
       <label>Conversation type <select name="kind">{% for key,name in kinds.items() %}<option value="{{ key }}"{% if organisation.kind == key %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
@@ -146,7 +153,7 @@
     <p class="inbox-notice">The deal shows this conversation's messages by reading them from the Inbox. The conversation is filed under "Property offered to me".</p>
     {% if organisation.kind != 'property' and not property_deals %}<h3>Sales leads</h3>
     <div class="row-actions"><form method="post" action="/laps/start"><input type="hidden" name="name" value="{{ conversation_name }}"><input type="hidden" name="source" value="{{ channels[account.channel] }}"><button class="btn btn-secondary" type="submit">Add to the LAPS board by hand</button></form></div>
-    <p class="inbox-notice">The LAPS board fills itself from each business's CRM, so a contact you add to a CRM above appears there on its own, once for every business you add them to. Use this only for someone you do not want in a CRM.</p>{% endif %}</aside>
+    <p class="inbox-notice">The LAPS board fills itself from each business's CRM, so a contact you add to a CRM above appears there on its own, once for every business you add them to. Use this only for someone you do not want in a CRM.</p>{% endif %}</aside>{% endif %}
   {% else %}<h2>Choose a conversation</h2><p>Your reply will use that conversation’s original account and channel.</p>{% endif %}
   </section>
 </div>
