@@ -103,6 +103,7 @@ No code change is needed.
 - `R72_GROUP_HQ_INBOX_SECRET`: the existing signed bridge secret. Without it,
   the desk says "Not connected yet" and makes no calls.
 - `GHQ_STAFF_CRM_BRANDS`: the brands the desk offers.
+- `GHQ_STAFF_CRM_ADDITIONAL_BRANDS`: extra verified brands to append to the desk's list. Staff still require a grant for each brand.
 
 ## Rollout
 

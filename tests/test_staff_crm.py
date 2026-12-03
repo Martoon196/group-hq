@@ -32,10 +32,10 @@ NEW_PASSWORD = "a-staff-chosen-password-1"
 
 
 class FakeRelaunch72:
-    """The staff half of Relaunch72's signed bridge, in memory, for brands piuk and kp."""
+    """The staff half of Relaunch72's signed bridge, in memory."""
 
     def __init__(self):
-        self.workspaces = {"piuk": str(uuid.uuid4()), "kp": str(uuid.uuid4())}
+        self.workspaces = {brand: str(uuid.uuid4()) for brand in ("piuk", "kp", "pp")}
         self.pipeline_ids = {brand: str(uuid.uuid4()) for brand in self.workspaces}
         self.owner = {"userId": str(uuid.uuid4()), "name": "Founder"}
         self.users: dict[str, dict] = {}            # email -> {userId, name}
@@ -496,6 +496,24 @@ def test_staff_pipeline_moves_the_same_deal_under_the_named_staff_login(team, rl
     assert deal["stage"] == "Qualified"
     lead = alice.get(f"/desk/kp/leads/{contact_id}")
     assert 'data-event="crm.opportunity.stage_changed"' in lead.text and '<span data-by>Alice Staff</span>' in lead.text
+
+
+def test_enabling_property_predator_in_the_desk_preserves_brands_and_explicit_staff_grants(team, admin_client, rl72, monkeypatch):
+    monkeypatch.setattr(config, "GHQ_STAFF_CRM_ADDITIONAL_BRANDS", ("pp", "kp"))
+    owner_desk = admin_client.get("/desk")
+    assert owner_desk.status_code == 200
+    for brand in ("piuk", "kp", "pp"):
+        assert f'data-brand="{brand}"' in owner_desk.text
+    assert owner_desk.text.count('data-brand="kp"') == 1
+    assert team["alice"].get("/desk/pp").status_code == 403
+    assert team["alice"].get("/desk/pp/pipeline").status_code == 403
+    assert 'data-brand="pp"' not in team["alice"].get("/desk").text
+    lead = rl72.lead("pp", "Property Predator practice lead")
+    assert lead in admin_client.get("/desk/pp/pipeline").text
+    grant = admin_client.post(f"/team/{team['alice_id']}/grant", data={"brand": "pp"})
+    assert "ok=" in grant.headers["location"]
+    assert lead in team["alice"].get("/desk/pp/pipeline").text
+    assert team["bob"].get("/desk/pp/pipeline").status_code == 403
 
 
 def test_staff_training_walkthroughs_require_sign_in_and_keep_owner_guide_separate(team, client, admin_client):
