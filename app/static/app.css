@@ -89,6 +89,8 @@ code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }
 .app-side-foot .small { margin: 0; word-break: break-all; }
 .app-side-foot .side-link { color: #E4E0E6; font-size: .85rem; }
 .app-side-foot form { margin: 0; }
+.app-side-foot .btn-ghost { color: #fff; border-color: #A9A4AB; }
+.app-side-foot .btn-ghost:hover { background: #26262B; }
 .app-main { padding: 2rem clamp(1rem, 3vw, 2.5rem) 4rem; min-width: 0; }
 .campaign-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .campaign-metric { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.3rem; display: flex; flex-direction: column; }
