@@ -7,6 +7,7 @@ time through the `uk` filter.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from hashlib import sha256
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -36,6 +37,7 @@ def fmt_date(value, fmt: str = "%d %b %Y") -> str:
 templates = Jinja2Templates(directory=str(config.APP_DIR / "templates"))
 templates.env.globals.update({
     "app_name": "Group HQ",
+    "app_css_version": sha256((config.APP_DIR / "static" / "app.css").read_bytes()).hexdigest()[:12],
     "base_url": config.BASE_URL,
     "s": settings.get_all(),
     "Markup": Markup,
