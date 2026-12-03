@@ -133,7 +133,7 @@ class FakeRelaunch72:
         rows = [c for c in self.contacts[brand].values() if data.get("view", "all") == "all"
                 or (data["view"] == "mine" and c["owner"] == actor["userId"]) or (data["view"] == "unassigned" and c["owner"] is None)]
         return {"view": data.get("view", "all"), "nextOffset": None, "leads": [{"id": c["id"], "name": c["name"], "source": "synthetic",
-                "lifecycle": "lead", "owner": self._person(c["owner"]) if c["owner"] else None, "updatedAt": None, "nextTaskAt": None,
+                "lifecycle": "lead", "owner": self._person(c["owner"], brand) if c["owner"] else None, "updatedAt": None, "nextTaskAt": None,
                 "lastActivityAt": None, "opportunity": {"id": c["opportunity"]["id"], "status": c["opportunity"]["status"],
                 "stage": c["opportunity"]["stage"], "valueMinor": 0}} for c in rows]}
 
@@ -147,7 +147,7 @@ class FakeRelaunch72:
         o = c["opportunity"]
         return {"actor": {"userId": actor["userId"], "name": actor["name"]},
                 "contact": {"id": c["id"], "name": c["name"], "company": None, "lifecycle": "lead", "source": "synthetic",
-                            "owner": self._person(c["owner"]) if c["owner"] else None, "rowVersion": 1, "createdAt": None},
+                            "owner": self._person(c["owner"], brand) if c["owner"] else None, "rowVersion": 1, "createdAt": None},
                 "points": [{**p, "isPrimary": i == 0, "blocked": {ch: blocked(p, ch) for ch in ("email", "sms", "whatsapp")}}
                            for i, p in enumerate(c["points"])],
                 "opportunities": [{"id": o["id"], "name": "Deal", "status": o["status"], "pipelineId": "p", "stageId": self.stage_ids[o["stage"]],
@@ -737,3 +737,85 @@ def test_kpuk_email_the_provider_may_have_is_shown_as_not_confirmed_then_needs_r
     r = alice.post(f"{path}/send", data={"route": f"{point['id']}:{hello['id']}", "body": "Again", "key": _form_key(page, f"{path}/send")})
     assert "email+address+bounced" in r.headers["location"]
     assert len([m for m in rl72.contacts["kp"][lead]["messages"]]) == 1
+
+
+def test_kpuk_desk_works_existing_contacts_with_messaging_off(team, rl72, admin_client):
+    """KPUK has no business sender, so nothing can be sent: the desk still works the brand's existing contacts, under each
+    person's name, and revoking Alice blocks her new work while her history stays named for Bob."""
+    alice, bob = team["alice"], team["bob"]
+    r = admin_client.post(f"/team/{team['bob_id']}/grant", data={"brand": "kp"})
+    assert "err=" not in r.headers["location"]
+    # Existing KPUK contacts, from before any staff login: a founder-owned landlord with the founder's own note, and an
+    # unassigned enquiry.
+    landlord, tenant = rl72.lead("kp", "Existing Landlord"), rl72.lead("kp", "Existing Tenant")
+    rl72.contacts["kp"][landlord]["owner"] = rl72.owner["userId"]
+    rl72.contacts["kp"][landlord]["timeline"].append(rl72._event("crm.note.added", "Note", rl72.owner, body="Owns three flats in Leeds"))
+    assert rl72.senders["kp"] == []
+    path = f"/desk/kp/leads/{landlord}"
+
+    queue = bob.get("/desk/kp").text
+    assert "Existing Landlord" in queue and "Existing Tenant" in queue
+    unassigned = bob.get("/desk/kp?view=unassigned").text
+    assert "Existing Tenant" in unassigned and "Existing Landlord" not in unassigned
+    page = alice.get(path).text
+    assert "Owner: <strong data-owner>Founder</strong>" in page and "Owns three flats in Leeds" in page
+    assert re.findall(r"<span data-by>([^<]+)</span>", page) == ["Founder"]
+    # Messaging off: no send form at all, only the explanation.
+    assert f'action="{path}/send"' not in page and "No business sender matches this lead" in page
+
+    alice_kp, bob_kp = _rl72_id(team["alice_id"], "kp"), _rl72_id(team["bob_id"], "kp")
+    for action, data in (("note", {"body": "Wants a fully managed service"}), ("call", {"outcome": "no_answer"}),
+                         ("assign", {"owner": alice_kp})):
+        page = alice.get(path).text
+        r = alice.post(f"{path}/{action}", data={**data, "key": _form_key(page, f"{path}/{action}")})
+        assert "ok=" in r.headers["location"], (action, r.headers["location"])
+    opportunity = rl72.contacts["kp"][landlord]["opportunity"]
+    bob_before = bob.get(path).text                  # Bob opens the lead before Alice moves the deal
+    page = alice.get(path).text
+    stale = str(opportunity["rowVersion"])
+    r = alice.post(f"{path}/stage", data={"opportunity": opportunity["id"], "stage": rl72.stage_ids["Qualified"], "version": stale,
+                                          "key": _form_key(page, f"{path}/stage")})
+    assert "ok=" in r.headers["location"]
+    # Bob, from a page read before Alice's move, cannot overwrite it.
+    r = bob.post(f"{path}/stage", data={"opportunity": opportunity["id"], "stage": rl72.stage_ids["Won"], "version": stale,
+                                        "key": _form_key(bob_before, f"{path}/stage")})
+    assert "changed+this+deal" in r.headers["location"] and opportunity["stage"] == "Qualified"
+    assert [c for c in rl72.calls if c["action"] == "staffMoveStage"][-1]["actorEmail"] == BOB[0]   # refused by Relaunch72 as stale
+    page = alice.get(f"/desk/kp/leads/{tenant}").text
+    alice.post(f"/desk/kp/leads/{tenant}/assign", data={"owner": alice_kp, "key": _form_key(page, f"/desk/kp/leads/{tenant}/assign")})
+
+    for action, data in (("assign", {"owner": bob_kp}), ("call", {"outcome": "connected", "notes": "Agreed fees"}), ("note", {"body": "Offer at asking"})):
+        page = bob.get(path).text
+        r = bob.post(f"{path}/{action}", data={**data, "key": _form_key(page, f"{path}/{action}")})
+        assert "ok=" in r.headers["location"], (action, r.headers["location"])
+    page = bob.get(path).text
+    r = bob.post(f"{path}/stage", data={"opportunity": opportunity["id"], "stage": rl72.stage_ids["Won"], "version": str(opportunity["rowVersion"]),
+                                        "key": _form_key(page, f"{path}/stage")})
+    assert "ok=" in r.headers["location"]
+
+    page = bob.get(path).text
+    by = re.findall(r"<span data-by>([^<]+)</span>", page)
+    assert by.count("Alice Staff") == 4 and by.count("Bob Staff") == 4 and by.count("Founder") == 1
+    assert "Owner: Founder → Alice Staff" in page and "Owner: Alice Staff → Bob Staff" in page
+    assert "Owner: <strong data-owner>Bob Staff</strong>" in page
+    work = [c for c in rl72.calls if c["brand"] == "kp" and c["action"] not in ("staffGrant", "staffRevoke")]
+    assert {(c["actorEmail"], c.get("actorUserId")) for c in work if c["actorEmail"] != ADMIN_EMAIL} == {(ALICE[0], alice_kp), (BOB[0], bob_kp)}
+
+    # Revoke Alice on KPUK while she still owns the tenant.
+    stale_key = _form_key(alice.get(f"/desk/kp/leads/{tenant}").text, f"/desk/kp/leads/{tenant}/note")
+    assert "ok=" in admin_client.post(f"/team/{team['alice_id']}/revoke", data={"brand": "kp"}).headers["location"]
+    assert alice.get("/desk/kp").status_code == 403 and alice.get(path).status_code == 403
+    assert alice.post(f"/desk/kp/leads/{tenant}/note", data={"body": "after", "key": stale_key}).status_code == 403
+    assert alice.post(f"{path}/call", data={"outcome": "connected", "key": "k" * 24}).status_code == 403
+    assert alice.get("/desk/piuk").status_code == 200
+    page = bob.get(path).text
+    assert "Wants a fully managed service" in page
+    assert page.count('Alice Staff</span> <span class="status status-revoked">no longer on the team') == 4
+    assert f'value="{alice_kp}"' not in page.split('id="owner"')[1].split("</select>")[0]
+    tenant_page = bob.get(f"/desk/kp/leads/{tenant}").text
+    assert "Owner: <strong data-owner>Alice Staff (left)</strong>" in tenant_page
+    r = bob.post(f"/desk/kp/leads/{tenant}/assign", data={"owner": bob_kp, "key": _form_key(tenant_page, f"/desk/kp/leads/{tenant}/assign")})
+    assert "ok=" in r.headers["location"]
+
+    # Nothing was sent from KPUK, and nothing tried to.
+    assert rl72.delivered == [] and not any(c["action"] == "staffSend" for c in rl72.calls)
