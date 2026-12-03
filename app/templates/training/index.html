@@ -1,0 +1,33 @@
+{% extends "app_base.html" %}
+{% set title = "Staff training | Group HQ" %}
+{% block content %}
+<div class="training">
+  <header class="training-hero">
+    <div>
+      <p class="eyebrow">Key Properties UK · Sales desk</p>
+      <h1>Staff training</h1>
+      <p class="training-intro">Take an investor enquiry from the shared queue to a clear next action. Follow the screenshots, then try it on a practice lead.</p>
+      <a class="btn btn-primary" href="{{ url_for('training_lesson', lesson='get-started').path }}">Start training</a>
+    </div>
+    <img src="{{ url_for('screenshot', filename='05-shared-queue.jpg').path }}" width="1250" height="820" alt="The KPUK Shared queue with two practice leads">
+  </header>
+  <section aria-labelledby="training-lessons">
+    <h2 id="training-lessons">Your first shift</h2>
+    <ol class="training-cards">
+      {% for slug, item in lessons.items() %}
+      <li>
+        <a class="panel training-card" href="{{ url_for('training_lesson', lesson=slug).path }}">
+          <span class="training-card-meta">Lesson {{ loop.index }} <span>{{ item.minutes }} min</span></span>
+          <strong>{{ item.title }}</strong>
+          <span>{{ item.summary }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  <section class="training-reminder">
+    <h2>Before you practise</h2>
+    <p>Ask the account owner which <strong>[Test]</strong> lead to use. The screenshots use practice data, so your lead’s name and dates may differ.</p>
+  </section>
+</div>
+{% endblock %}

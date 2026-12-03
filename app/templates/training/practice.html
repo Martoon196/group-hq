@@ -1,0 +1,51 @@
+{% from "training/screenshots.html" import shot with context %}
+<section>
+  <h2>Practice scenario</h2>
+  <p>An investor wants to know what is in a deal pack. Use the <strong>[Test]</strong> lead the account owner gave you. Simulate any contact for this exercise.</p>
+  <ol>
+    <li>Open the practice lead from the KPUK queue. Name the lead owner and the next task, if there is one.</li>
+    <li>Add the note <strong>Training: investor asked what the pack includes. Follow up at the agreed time.</strong></li>
+    <li>Log a simulated outgoing call with the outcome <strong>No answer</strong>.</li>
+    <li>Add the task <strong>Training: follow up on the pack request</strong>, due tomorrow at 10:00 UK time. Assign it to yourself.</li>
+    <li>Simulate doing the work, then mark that task done. Leave any other tasks open.</li>
+    <li>Find your name on the four entries in the timeline, then check <a href="/desk/activity">My activity</a>.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>Check your judgement</h2>
+  <div class="training-questions">
+    <details>
+      <summary>You can’t tell whether the pack was already sent. What do you do?</summary>
+      <p>Check the timeline and the team’s approved email history. Record what you can verify and set a follow-up.</p>
+    </details>
+    <details>
+      <summary>The investor asks for a call at a particular time. Where does that go?</summary>
+      <p>In <strong>Follow-up tasks</strong>, enter the agreed UK time and assign it to the person who will make the call.</p>
+    </details>
+    <details>
+      <summary>The email address is marked opted out. What do you do?</summary>
+      <p>Respect the preference. Ask the owner to confirm which contact options are appropriate.</p>
+    </details>
+  </div>
+</section>
+
+<aside class="training-reminder">
+  <h2>Review with the account owner</h2>
+  <p>Ask the owner to verify your entries. Show them any screen you had to hunt for or instruction that made you guess. Then use <strong>Log out</strong> at the bottom of the sidebar.</p>
+</aside>
+
+{% if user.is_admin %}
+<section>
+  <h2>Owner guide for the pilot</h2>
+  <ol>
+    <li>In <a href="/team">Staff &amp; brand access</a>, use <strong>Create login</strong> to give the pilot a named, separate login. Grant <strong>KPUK</strong> and give them the one-time password privately.</li>
+    <li>Choose the practice lead and tell the trainee which one to use. Have them work through the training in a separate browser profile or private window.</li>
+    <li>Open <a href="/desk/activity">Team activity</a>, filter by the trainee’s name, <strong>KPUK</strong> and the practice date, then choose <strong>Show</strong>.</li>
+    <li>Check that the note, call, task creation and task completion all show the pilot’s name. Confirm they can find and work KPUK leads. Fix or record any blockers before assigning live follow-ups.</li>
+  </ol>
+  {{ shot("17-staff-access.jpg", "Staff and brand access with a KPUK grant for the practice user", 1250, 820) }}
+  {{ shot("18-team-activity.jpg", "Owner's Team activity view filtered to the training staff member and KPUK", 1250, 820) }}
+  <p>The KPUK customer email lesson follows the controlled send-and-reply test. That test will check the business sender, staff attribution, replies on the lead, and the behaviour of held or failed messages.</p>
+</section>
+{% endif %}

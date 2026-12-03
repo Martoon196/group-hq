@@ -457,6 +457,36 @@ def test_staff_never_act_through_the_operator_api(team):
         assert operator_oauth_store._active_user(db, admin.id) is not None
 
 
+def test_staff_training_walkthroughs_require_sign_in_and_keep_owner_guide_separate(team, client, admin_client):
+    training_path = "/desk/training"
+    screenshot_path = f"{training_path}/screenshots/05-shared-queue.jpg"
+    owner_screenshot = f"{training_path}/screenshots/17-staff-access.jpg"
+    for path in (training_path, f"{training_path}/get-started", screenshot_path):
+        response = client.get(path)
+        assert response.status_code == 303
+        assert response.headers["location"] == f"/login?next={path}"
+
+    alice = team["alice"]
+    assert f'href="{training_path}"' in alice.get("/desk").text
+    home = alice.get(training_path)
+    assert home.status_code == 200
+    assert home.headers["cache-control"] == "no-store"
+    assert "Staff training" in home.text
+    for slug in ("get-started", "work-a-lead", "practice"):
+        path = f"{training_path}/{slug}"
+        assert f'href="{path}"' in home.text
+        assert alice.get(path).status_code == 200
+
+    image = alice.get(screenshot_path)
+    assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
+    assert image.content.startswith(b"\xff\xd8")
+    practice_path = f"{training_path}/practice"
+    assert "Owner guide for the pilot" not in alice.get(practice_path).text
+    assert alice.get(owner_screenshot).status_code == 403
+    assert "Owner guide for the pilot" in admin_client.get(practice_path).text
+    assert admin_client.get(owner_screenshot).status_code == 200
+
+
 def test_grants_resolve_each_person_to_their_own_crm_user_and_the_founder_manages(team, rl72):
     alice_piuk, alice_kp, bob_piuk = _rl72_id(team["alice_id"], "piuk"), _rl72_id(team["alice_id"], "kp"), _rl72_id(team["bob_id"], "piuk")
     assert alice_piuk == alice_kp == rl72.users[ALICE[0]]["userId"]

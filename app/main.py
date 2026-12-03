@@ -52,6 +52,9 @@ from .routers import acquisitions  # noqa: E402
 app.include_router(acquisitions.router)
 app.include_router(crm.router)
 from .routers import staff  # noqa: E402
+# Register Training before the sales desk's /desk/{brand} route.
+from .routers import training  # noqa: E402
+app.include_router(training.router)
 app.include_router(staff.router)
 from .routers import whatsapp_send  # noqa: E402
 app.include_router(whatsapp_send.router)
@@ -83,7 +86,7 @@ if config.operator_configured():
     app.include_router(operator_oauth.router)
     app.include_router(operator_mcp.router)
 
-NO_STORE_PREFIXES = ("/login", "/password", "/mcp", "/oauth")
+NO_STORE_PREFIXES = ("/login", "/password", "/mcp", "/oauth", "/desk/training")
 
 
 @app.middleware("http")
