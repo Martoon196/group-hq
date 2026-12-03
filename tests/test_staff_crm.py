@@ -36,6 +36,7 @@ class FakeRelaunch72:
 
     def __init__(self):
         self.workspaces = {"piuk": str(uuid.uuid4()), "kp": str(uuid.uuid4())}
+        self.pipeline_ids = {brand: str(uuid.uuid4()) for brand in self.workspaces}
         self.owner = {"userId": str(uuid.uuid4()), "name": "Founder"}
         self.users: dict[str, dict] = {}            # email -> {userId, name}
         self.members = {b: {} for b in self.workspaces}   # brand -> userId -> status
@@ -153,6 +154,19 @@ class FakeRelaunch72:
                              if (n := (self._open_tasks(c) or [None])[0]) else None),
                 "lastActivityAt": None, "opportunity": {"id": c["opportunity"]["id"], "status": c["opportunity"]["status"],
                 "stage": c["opportunity"]["stage"], "valueMinor": 0}} for c in rows]}
+
+    def staffPipeline(self, brand, actor, data):
+        pipeline_id = self.pipeline_ids[brand]
+        if data.get("pipelineId", pipeline_id) != pipeline_id:
+            raise Refusal(404, "not_found")
+        queue = self.staffQueue(brand, actor, data)
+        cards = [{**row["opportunity"], "name": row["name"], "contactName": row["name"], "contactId": row["id"],
+                  "owner": row["owner"], "nextTask": row["nextTask"], "stageId": self.stage_ids[row["opportunity"]["stage"]],
+                  "rowVersion": self.contacts[brand][row["id"]]["opportunity"]["rowVersion"], "currency": "GBP"}
+                 for row in queue["leads"]]
+        return {"pipelines": [{"id": pipeline_id, "name": "Sales"}], "pipelineId": pipeline_id,
+                "stages": [{"id": stage_id, "name": name, "type": "won" if name == "Won" else "open"}
+                           for name, stage_id in self.stage_ids.items()], "cards": cards, "nextOffset": None}
 
     def staffLead(self, brand, actor, data):
         c = self._contact(brand, data)
@@ -455,6 +469,33 @@ def test_staff_never_act_through_the_operator_api(team):
         assert operator_oauth_store._active_user(db, team["alice_id"]) is None
         admin = db.scalar(select(User).where(User.email == ADMIN_EMAIL))
         assert operator_oauth_store._active_user(db, admin.id) is not None
+
+
+def test_staff_pipeline_moves_the_same_deal_under_the_named_staff_login(team, rl72):
+    alice, bob = team["alice"], team["bob"]
+    contact_id = rl72.lead("kp", "Board test investor")
+    deal = rl72.contacts["kp"][contact_id]["opportunity"]
+    pipeline_id = rl72.pipeline_ids["kp"]
+    board = "/desk/kp/pipeline"
+    response = alice.get(board)
+    assert response.status_code == 200 and 'data-pipeline-workspace' in response.text
+    assert f'data-pipeline-card="{deal["id"]}"' in response.text and "Qualified" in response.text
+    assert bob.get(board).status_code == 403
+    assert alice.get(f"{board}?pipeline={rl72.pipeline_ids['piuk']}").status_code == 404
+
+    payload = {"contact": contact_id, "opportunity": deal["id"], "pipeline": pipeline_id, "version": "1",
+               "stage": rl72.stage_ids["Qualified"], "key": str(uuid.uuid4())}
+    assert bob.post(f"{board}/move", data=payload).status_code == 403
+    move = alice.post(f"{board}/move", data=payload)
+    assert "ok=Deal+moved" in move.headers["location"] and move.headers["location"].startswith(board)
+    assert deal["stage"] == "Qualified"
+    assert (rl72.calls[-1]["action"], rl72.calls[-1]["actorEmail"], rl72.calls[-1]["actorUserId"]) == (
+        "staffMoveStage", ALICE[0], _rl72_id(team["alice_id"], "kp"))
+    stale = alice.post(f"{board}/move", data={**payload, "stage": rl72.stage_ids["Won"], "key": str(uuid.uuid4())})
+    assert "err=Someone+changed+this+deal" in stale.headers["location"]
+    assert deal["stage"] == "Qualified"
+    lead = alice.get(f"/desk/kp/leads/{contact_id}")
+    assert 'data-event="crm.opportunity.stage_changed"' in lead.text and '<span data-by>Alice Staff</span>' in lead.text
 
 
 def test_staff_training_walkthroughs_require_sign_in_and_keep_owner_guide_separate(team, client, admin_client):

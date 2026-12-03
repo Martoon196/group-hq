@@ -3,7 +3,7 @@
 {% block content %}
 <p><a href="/desk">← Sales desk</a></p>
 <div class="page-title"><span class="eyebrow">{{ label(brand) }} · sales desk</span><h1>{{ views[view] }}</h1>
-  <div class="actions">{% for key, name in views.items() %}<a class="btn btn-sm{% if key == view %} btn-primary{% endif %}" href="/desk/{{ brand }}?view={{ key }}">{{ name }}</a> {% endfor %}</div>
+  <div class="actions">{% for key, name in views.items() %}<a class="btn btn-sm{% if key == view %} btn-primary{% endif %}" href="/desk/{{ brand }}?view={{ key }}">{{ name }}</a> {% endfor %}<a class="btn btn-sm btn-ghost" href="/desk/{{ brand }}/pipeline?view={{ view }}">Open pipeline</a></div>
 </div>
 {% if problem %}<div class="flash flash-err">{{ problem }}</div>{% endif %}
 {% if page %}

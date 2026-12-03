@@ -36,10 +36,17 @@ UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 EMAIL = re.compile(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
 VIEWS = {"all": "Shared queue", "mine": "Assigned to me", "unassigned": "Unassigned"}
 ACTIVITY_LABELS = {
+    "crm.lead.created": "Lead received",
     "crm.note.added": "Note", "crm.call.logged": "Call", "crm.contact.assigned": "Reassigned",
     "crm.opportunity.stage_changed": "Deal stage", "crm.appointment.booked": "Appointment booked",
     "crm.contact.updated": "Contact updated", "crm.message.queued": "Message sent", "crm.message.received": "Message received",
     "crm.task.created": "Task created", "crm.task.completed": "Task completed",
+}
+ACTIVITY_ICONS = {
+    "crm.lead.created": "contact", "crm.note.added": "note", "crm.call.logged": "call",
+    "crm.contact.assigned": "assign", "crm.opportunity.stage_changed": "stage", "crm.appointment.booked": "appointment",
+    "crm.contact.updated": "contact", "crm.message.queued": "send", "crm.message.received": "reply",
+    "crm.task.created": "task", "crm.task.completed": "done",
 }
 # A task's own wording for refusals Relaunch72 shares with deals.
 TASK_REFUSALS = {"stale_record": "Someone changed this task a moment ago. Refresh and try again.",
@@ -83,6 +90,12 @@ def desk_home(request: Request, db: Session = Depends(get_db), user: User = Depe
                                                          "configured": staff_crm.configured()}))
 
 
+@router.get("/desk/pipeline")
+def pipeline_home(db: Session = Depends(get_db), user: User = Depends(require_user)):
+    brands = staff_crm.brands_for(db, user)
+    return go(f"/desk/{brands[0]}/pipeline" if brands else "/desk")
+
+
 @router.get("/desk/activity", response_class=HTMLResponse)
 def desk_activity(request: Request, db: Session = Depends(get_db), user: User = Depends(require_user)):
     q = request.query_params
@@ -122,6 +135,40 @@ def desk_activity(request: Request, db: Session = Depends(get_db), user: User = 
 
 def _sum(rows: list[dict]) -> dict:
     return {k: sum(int(r.get(k) or 0) for r in rows) for k in staff_crm.TOTAL_KEYS}
+
+
+@router.get("/desk/{brand}/pipeline", response_class=HTMLResponse)
+def desk_pipeline(brand: str, request: Request, pipeline: str = "", view: str = "all", offset: int = 0,
+                  db: Session = Depends(get_db), user: User = Depends(require_user)):
+    brand = _desk_brand(db, user, brand)
+    view = view if view in VIEWS else "all"
+    offset = max(0, min(offset, 100000))
+    board, problem = None, ""
+    try:
+        board = staff_crm.call(user, brand, "staffPipeline", actor_user_id=_actor_id(db, user, brand),
+                               pipelineId=_uuid(pipeline) if pipeline else None, view=view, offset=offset)
+    except StaffCrmRefused as refused:
+        if refused.status in (403, 404):
+            raise HTTPException(status_code=refused.status, detail=str(refused)) from None
+        problem = str(refused)
+    ctx = {"user": user, "section": "desk_pipeline", "brand": brand, "brands": staff_crm.brands_for(db, user),
+           "label": label, "board": board, "problem": problem, "view": view, "views": VIEWS, "offset": offset,
+           "when": _when, "move_keys": {c["id"]: staff_crm.new_key() for c in board["cards"]} if board else {}}
+    return _no_store(render(request, "desk_pipeline.html", ctx, 200 if board else 503))
+
+
+@router.post("/desk/{brand}/pipeline/move")
+def pipeline_move(brand: str, contact: str = Form(""), opportunity: str = Form(""), pipeline: str = Form(""),
+                  stage: str = Form(""), version: str = Form(""), key: str = Form(""), view: str = Form("all"),
+                  offset: int = Form(0), db: Session = Depends(get_db), user: User = Depends(require_user)):
+    brand = _desk_brand(db, user, brand)
+    destination = f"/desk/{brand}/pipeline?" + urlencode({
+        "pipeline": _uuid(pipeline), "view": view if view in VIEWS else "all", "offset": max(0, min(offset, 100000)),
+    })
+    if not version.isdigit():
+        return go(destination, err="Refresh the board and try again.")
+    return _act(db, user, brand, contact, "staffMoveStage", "Deal moved.", return_to=destination,
+                opportunityId=_uuid(opportunity), stageId=_uuid(stage), expectedRowVersion=int(version), commandKey=_key(key))
 
 
 @router.get("/desk/{brand}", response_class=HTMLResponse)
@@ -165,22 +212,25 @@ def desk_lead(brand: str, contact_id: str, request: Request, db: Session = Depen
     inbound = [m for m in lead.get("messages", []) if m.get("direction") == "inbound"]
     ctx = {"user": user, "section": "desk", "brand": brand, "label": label, "lead": lead, "problem": "",
            "sendable": sendable, "inbound": inbound, "outcomes": CALL_OUTCOMES, "activity_label": ACTIVITY_LABELS,
+           "activity_icon": ACTIVITY_ICONS,
            "stage_names": {s["id"]: s["name"] for s in lead.get("stages", [])}, "when": _when,
            "keys": {name: staff_crm.new_key() for name in ("note", "call", "assign", "stage", "appointment", "task", "done", "contact", "send", "reply")}}
     return _no_store(render(request, "desk_lead.html", ctx))
 
 
-def _act(db: Session, user: User, brand: str, contact_id: str, action: str, ok: str, refusals: dict | None = None, **payload):
-    """Run one lead action and come back to the lead with its outcome."""
+def _act(db: Session, user: User, brand: str, contact_id: str, action: str, ok: str, refusals: dict | None = None,
+         *, return_to: str | None = None, **payload):
+    """Run one lead action and return its outcome to the originating screen."""
     brand = _desk_brand(db, user, brand)
     contact_id = _uuid(contact_id)
+    destination = return_to or _lead_path(brand, contact_id)
     try:
         result = staff_crm.call(user, brand, action, actor_user_id=_actor_id(db, user, brand), contactId=contact_id, **payload)
     except StaffCrmRefused as refused:
-        return go(_lead_path(brand, contact_id), err=(refusals or {}).get(refused.code, str(refused)))
+        return go(destination, err=(refusals or {}).get(refused.code, str(refused)))
     if result.get("disposition") == "replayed":
         ok = "Already done: that form had been submitted before, so nothing was repeated."
-    return go(_lead_path(brand, contact_id), ok=ok)
+    return go(destination, ok=ok)
 
 
 def _key(value: str) -> str:

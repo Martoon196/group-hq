@@ -1,4 +1,5 @@
 {% extends "app_base.html" %}
+{% from "_desk_icons.html" import desk_icon %}
 {% set title = ((lead.contact.name if lead else "Lead") ~ " | " ~ label(brand) ~ " | Sales desk") %}
 {% block content %}
 <p><a href="/desk/{{ brand }}">← {{ label(brand) }} queue</a></p>
@@ -14,7 +15,7 @@
 </div>
 
 {% macro action(slug, text) -%}
-<button class="lead-action-button" type="button" aria-controls="lead-action-{{ slug }}" aria-expanded="false">{{ text }}</button>
+<button class="lead-action-button" type="button" aria-controls="lead-action-{{ slug }}" aria-expanded="false"><span class="desk-icon-tile tone-{{ slug }}">{{ desk_icon(slug) }}</span>{{ text }}</button>
 {%- endmacro %}
 <section class="lead-actions" aria-label="Lead actions" data-lead-actions hidden>
   {{ action("note", "Add note") }}
@@ -22,7 +23,7 @@
   {{ action("task", "Follow-ups") }}
   {{ action("appointment", "Book appointment") }}
   {{ action("assign", "Reassign") }}
-  {% if lead.opportunities %}{{ action("stage", "Move deal") }}{% endif %}
+  {% if lead.opportunities %}{{ action("stage", "Move deal" if lead.opportunities|selectattr("status", "equalto", "open")|list else "View deals") }}{% endif %}
   {{ action("contact", "Update contact") }}
   {{ action("send", "Send message") }}
   {% if inbound %}{{ action("reply", "Reply") }}{% endif %}
@@ -90,7 +91,7 @@
 
 {% if lead.opportunities %}
 <section class="panel lead-action-panel" id="lead-action-stage" data-lead-panel tabindex="-1" aria-labelledby="lead-stage-heading">
-  <h2 id="lead-stage-heading">Move deal</h2>
+  <h2 id="lead-stage-heading">Deals</h2>
 {% for o in lead.opportunities %}
 <section{% if not loop.first %} class="mt-1"{% endif %}><h3>Deal: {{ o.name }}</h3>
   <p>{{ o.stage }} · <span class="status status-{{ 'active' if o.status == 'won' else 'pending' if o.status == 'open' else 'ended' }}">{{ o.status }}</span>{% if o.valueMinor %} · {{ "£{:,.0f}".format(o.valueMinor / 100) }}{% endif %}</p>
@@ -149,15 +150,25 @@
 
 <div class="desk-grid">
 <div class="desk-main">
-<section class="panel" aria-labelledby="timeline-h"><div class="panel-head"><h2 id="timeline-h">Timeline</h2><span class="help">Who acted, when and what happened. Newest first.</span></div>
+<section class="panel desk-history" aria-labelledby="timeline-h"><div class="panel-head"><h2 id="timeline-h">Timeline</h2></div>
   {% if lead.timeline %}
   <ol class="desk-timeline">
+  {% set thread = namespace(day=none) %}
   {% for item in lead.timeline %}
+    {% set date_and_time = when(item.at).rsplit(" ", 1) %}
+    {% set day = date_and_time[0] or "Date unavailable" %}
+    {% if day != thread.day %}
+    <li class="desk-timeline-date">{{ day }}</li>
+    {% set thread.day = day %}
+    {% endif %}
+    {% set icon = activity_icon.get(item.type, "activity") %}
+    {% set heading = activity_label.get(item.type, item.subject or "Activity") %}
     <li class="desk-event" data-event="{{ item.type }}">
-      <div class="desk-event-head"><strong>{{ activity_label.get(item.type, item.type) }}</strong>
-        · by <span data-by>{{ item.actor.name }}</span>{% if item.actor.status == "revoked" %} <span class="status status-revoked">no longer on the team</span>{% endif %}
-        · <time>{{ when(item.at) }}</time></div>
-      <div>{{ item.subject }}</div>
+      <span class="desk-icon-tile tone-{{ icon }}">{{ desk_icon(icon) }}</span>
+      <div class="desk-event-content">
+      <div class="desk-event-head"><strong>{{ heading }}</strong>{% if date_and_time|length > 1 %}<time datetime="{{ item.at }}">{{ date_and_time[1] }}</time>{% endif %}</div>
+      <div class="desk-event-actor">by <span data-by>{{ item.actor.name }}</span>{% if item.actor.status == "revoked" %} <span class="status status-revoked">no longer on the team</span>{% endif %}</div>
+      {% if item.subject and item.subject != heading and not (item.type == "crm.opportunity.stage_changed" and item.details.toStageId) %}<div class="desk-event-subject">{{ item.subject }}</div>{% endif %}
       {% if item.owner %}<div class="help" data-owner-change>Owner: {{ item.owner.from.name if item.owner.from else "unassigned" }} → {{ item.owner.to.name if item.owner.to else "unassigned" }}</div>{% endif %}
       {% if item.sender %}<div class="help" data-sender>Customer sees: {{ item.sender.label }} &lt;{{ item.sender.address }}&gt;{% if item.sender.transport == "test" %} · test transport{% endif %}</div>{% endif %}
       {% if item.delivery %}<div class="help">Delivery: <span class="status status-{{ 'active' if item.delivery.status in ('test_delivered', 'received') else 'failed' if item.delivery.status == 'failed' else 'pending' }}">{{ item.delivery.status|replace("_", " ") }}</span>{% if item.delivery.error %} {{ item.delivery.error }}{% endif %}</div>{% endif %}
@@ -166,6 +177,7 @@
       {% if item.task %}<div class="help" data-task-line>Task: {{ item.task.title }}{% if item.task.dueAt %} · due {{ when(item.task.dueAt) }}{% endif %}{% if item.task.assignee %} · for {{ item.task.assignee.name }}{% endif %}{% if item.task.createdBy %} · set by <span data-task-created-by>{{ item.task.createdBy.name }}</span>{% endif %}{% if item.task.completedBy %} · completed by <span data-task-completed-by>{{ item.task.completedBy.name }}</span>{% endif %}</div>{% endif %}
       {% if item.details.toStageId %}<div class="help">Stage: {{ stage_names.get(item.details.fromStageId, "?") }} → {{ stage_names.get(item.details.toStageId, "?") }}</div>{% endif %}
       {% if item.body %}<p class="desk-body">{{ item.body }}</p>{% endif %}
+      </div>
     </li>
   {% endfor %}
   </ol>

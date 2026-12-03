@@ -1,0 +1,88 @@
+{% extends "app_base.html" %}
+{% from "_desk_icons.html" import desk_icon %}
+{% set title = label(brand) ~ " pipeline | Group HQ" %}
+{% block content %}
+{% set path = "/desk/" ~ brand ~ "/pipeline" %}
+<header class="page-title">
+  <span class="eyebrow">{{ label(brand) }} · sales desk</span>
+  <h1>Pipeline</h1>
+  <a href="/desk/{{ brand }}?view={{ view }}">View lead list</a>
+</header>
+{% if brands|length > 1 %}
+<nav class="pipeline-tabs" aria-label="Pipeline brand">
+  {% for b in brands %}<a href="/desk/{{ b }}/pipeline"{% if b == brand %} aria-current="page"{% endif %}>{{ label(b) }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% if problem %}<p class="flash flash-err">{{ problem }}</p>{% endif %}
+{% if board and board.pipelineId %}
+<div data-pipeline-workspace>
+  <div class="pipeline-filters">
+    {% if board.pipelines|length > 1 %}
+    <nav class="pipeline-tabs" aria-label="Pipelines">
+      {% for pipeline in board.pipelines %}
+      <a href="{{ path }}?pipeline={{ pipeline.id }}&amp;view={{ view }}"{% if pipeline.id == board.pipelineId %} aria-current="page"{% endif %}>{{ pipeline.name }}</a>
+      {% endfor %}
+    </nav>
+    {% else %}<h2>{{ board.pipelines[0].name }}</h2>{% endif %}
+    <nav class="pipeline-tabs" aria-label="Deal owner">
+      {% for key, name in views.items() %}
+      <a href="{{ path }}?pipeline={{ board.pipelineId }}&amp;view={{ key }}"{% if key == view %} aria-current="page"{% endif %}>{{ "All deals" if key == "all" else name }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+  {% if board.stages %}
+  <p class="help">Drag a card to a new stage or use <strong>Move</strong> on the card.</p>
+  <div class="pipeline-scroll" data-pipeline-scroll tabindex="0" role="region" aria-label="Pipeline stages">
+    <div class="pipeline-columns">
+      {% for stage in board.stages %}
+      {% set cards = board.cards|selectattr("stageId", "equalto", stage.id)|list %}
+      <section class="pipeline-column" data-pipeline-stage="{{ stage.id }}" data-stage-type="{{ stage.type }}" aria-labelledby="stage-{{ stage.id }}">
+        <header><h3 id="stage-{{ stage.id }}">{{ stage.name }}</h3><span class="pipeline-count" aria-label="{{ cards|length }} deals on this page">{{ cards|length }}</span></header>
+        {% for card in cards %}
+        <article class="pipeline-card" data-pipeline-card="{{ card.id }}"{% if card.status == "open" and board.stages|length > 1 %} draggable="true"{% endif %}>
+          <div class="pipeline-card-head">
+            <a href="/desk/{{ brand }}/leads/{{ card.contactId }}">{{ card.contactName }}</a>
+            {% if card.status == "open" and board.stages|length > 1 %}<span class="pipeline-grab" aria-hidden="true">{{ desk_icon("grab") }}</span>{% endif %}
+          </div>
+          {% if card.name and card.name != card.contactName %}<p>{{ card.name }}</p>{% endif %}
+          <p class="help">{{ card.owner.name if card.owner else "Unassigned" }}{% if card.owner and card.owner.status == "revoked" %} (left){% endif %}{% if card.valueMinor %} · {{ ("£" if card.currency == "GBP" else card.currency ~ " ") ~ "{:,.2f}".format(card.valueMinor / 100) }}{% endif %}</p>
+          {% if card.nextTask %}<p class="pipeline-next-task">{{ desk_icon("task") }}<span>{{ card.nextTask.title }}{% if card.nextTask.dueAt %}<small>{{ when(card.nextTask.dueAt) }}</small>{% endif %}</span></p>{% endif %}
+          {% if card.status == "open" and board.stages|length > 1 %}
+          <details class="pipeline-move">
+            <summary>Move</summary>
+            <form method="post" action="{{ path }}/move">
+              <input type="hidden" name="contact" value="{{ card.contactId }}">
+              <input type="hidden" name="opportunity" value="{{ card.id }}">
+              <input type="hidden" name="pipeline" value="{{ board.pipelineId }}">
+              <input type="hidden" name="version" value="{{ card.rowVersion }}">
+              <input type="hidden" name="key" value="{{ move_keys[card.id] }}">
+              <input type="hidden" name="view" value="{{ view }}">
+              <input type="hidden" name="offset" value="{{ offset }}">
+              <label for="move-{{ card.id }}">Move to</label>
+              <select id="move-{{ card.id }}" name="stage" required>
+                <option value="">Choose a stage</option>
+                {% for target in board.stages if target.id != stage.id %}<option value="{{ target.id }}">{{ target.name }}</option>{% endfor %}
+              </select>
+              <button type="submit" class="btn btn-primary btn-sm">Move deal</button>
+            </form>
+          </details>
+          {% endif %}
+        </article>
+        {% else %}<p class="pipeline-empty">No deals here</p>{% endfor %}
+      </section>
+      {% endfor %}
+    </div>
+  </div>
+  {% if offset or board.nextOffset %}
+  <nav class="pipeline-tabs mt-1" aria-label="Pipeline pages">
+    {% if offset %}<a href="{{ path }}?pipeline={{ board.pipelineId }}&amp;view={{ view }}&amp;offset={{ [offset - 50, 0]|max }}">← Previous deals</a>{% endif %}
+    {% if board.nextOffset %}<a href="{{ path }}?pipeline={{ board.pipelineId }}&amp;view={{ view }}&amp;offset={{ board.nextOffset }}">More deals →</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% else %}<p class="panel">This pipeline has no stages yet.</p>{% endif %}
+</div>
+<div class="lead-feedback" data-pipeline-feedback role="status"></div>
+{% elif board %}<p class="panel">This brand has no active pipelines yet.</p>{% endif %}
+{% endblock %}
+
+{% block scripts %}{% if board and board.stages %}<script src="/assets/staff-pipeline.js"></script>{% endif %}{% endblock %}
