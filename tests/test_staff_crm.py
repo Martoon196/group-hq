@@ -52,11 +52,27 @@ class FakeRelaunch72:
     # -- fixtures -------------------------------------------------------------------------------------------------
     def lead(self, brand, name, *, email_consent="granted"):
         cid = str(uuid.uuid4())
-        self.contacts[brand][cid] = {"id": cid, "name": name, "owner": None, "timeline": [], "messages": [],
+        self.contacts[brand][cid] = {"id": cid, "name": name, "owner": None, "timeline": [], "messages": [], "tasks": [],
             "points": [{"id": str(uuid.uuid4()), "kind": "email", "value": f"{name.split()[0].lower()}@example.test", "consent": email_consent},
                        {"id": str(uuid.uuid4()), "kind": "phone", "value": "+447700900123", "consent": "granted"}],
             "opportunity": {"id": str(uuid.uuid4()), "status": "open", "stage": "New", "rowVersion": 1, "pipelineId": "p"}}
         return cid
+
+    def task(self, brand, cid, title, due, *, assignee=None, created_by=None):
+        """A task as Relaunch72 holds it; created_by None is a task written before the desk (no creating activity)."""
+        t = {"id": str(uuid.uuid4()), "title": title, "dueAt": due, "assignee": assignee or self.owner["userId"], "status": "open",
+             "rowVersion": 1, "createdBy": created_by, "completedBy": None}
+        self.contacts[brand][cid]["tasks"].append(t)
+        return t["id"]
+
+    def _task_view(self, t, brand):
+        person = lambda uid: self._person(uid, brand) if uid else None
+        return {"id": t["id"], "title": t["title"], "description": None, "dueAt": t["dueAt"], "status": t["status"], "rowVersion": t["rowVersion"],
+                "assignee": person(t["assignee"]), "createdBy": person(t["createdBy"]), "createdAt": None,
+                "completedBy": person(t["completedBy"]), "completedAt": None}
+
+    def _open_tasks(self, c):
+        return sorted((t for t in c["tasks"] if t["status"] == "open"), key=lambda t: t["dueAt"])
 
     def inbound(self, brand, cid, sender_address, body):
         c = self.contacts[brand][cid]
@@ -133,7 +149,10 @@ class FakeRelaunch72:
         rows = [c for c in self.contacts[brand].values() if data.get("view", "all") == "all"
                 or (data["view"] == "mine" and c["owner"] == actor["userId"]) or (data["view"] == "unassigned" and c["owner"] is None)]
         return {"view": data.get("view", "all"), "nextOffset": None, "leads": [{"id": c["id"], "name": c["name"], "source": "synthetic",
-                "lifecycle": "lead", "owner": self._person(c["owner"], brand) if c["owner"] else None, "updatedAt": None, "nextTaskAt": None,
+                "lifecycle": "lead", "owner": self._person(c["owner"], brand) if c["owner"] else None, "updatedAt": None,
+                "nextTaskAt": (self._open_tasks(c) or [{}])[0].get("dueAt"),
+                "nextTask": ({"id": n["id"], "title": n["title"], "dueAt": n["dueAt"], "assignee": self._person(n["assignee"], brand)}
+                             if (n := (self._open_tasks(c) or [None])[0]) else None),
                 "lastActivityAt": None, "opportunity": {"id": c["opportunity"]["id"], "status": c["opportunity"]["status"],
                 "stage": c["opportunity"]["stage"], "valueMinor": 0}} for c in rows]}
 
@@ -154,8 +173,11 @@ class FakeRelaunch72:
                                    "stage": o["stage"], "rowVersion": o["rowVersion"], "valueMinor": 0, "currency": "GBP", "owner": None}],
                 "stages": [{"id": self.stage_ids[s], "pipelineId": "p", "name": s, "position": i, "type": "won" if s == "Won" else "open"}
                            for i, s in enumerate(("New", "Qualified", "Won"))],
-                "tasks": [], "timeline": [{**e, "actor": self._person(e["actorUserId"], brand)} if e.get("actorUserId") else e
-                                          for e in c["timeline"]],
+                "tasks": [self._task_view(t, brand) for t in self._open_tasks(c)],
+                "nextTask": self._task_view(self._open_tasks(c)[0], brand) if self._open_tasks(c) else None,
+                "timeline": [{**e, **({"actor": self._person(e["actorUserId"], brand)} if e.get("actorUserId") else {}),
+                              "task": next((self._task_view(t, brand) for t in c["tasks"] if t["id"] == e.get("taskId")), None)}
+                             for e in c["timeline"]],
                 "messages": [{**m, "queuedBy": None, "inReplyTo": None} for m in c["messages"]],
                 "members": members, "senders": [s for s in self.senders[brand] if s["status"] == "active"]}
 
@@ -206,6 +228,36 @@ class FakeRelaunch72:
             c["timeline"].insert(0, self._event("crm.appointment.booked", "Appointment", actor,
                                                 details={"startsAt": data["startsAt"], "location": data["location"]}))
             return {"contactId": c["id"]}
+        return self._once(brand, actor, data, apply)
+
+    def staffCreateTask(self, brand, actor, data):
+        c = self._contact(brand, data)
+        if not str(data.get("title") or "").strip() or not str(data.get("dueAt") or "").endswith("+00:00"):
+            raise Refusal(400, "invalid_request")
+        assignee = data.get("assigneeUserId") or actor["userId"]
+        if self.members[brand].get(assignee) != "active" and assignee != self.owner["userId"]:
+            raise Refusal(409, "assignee_unavailable")
+        def apply():
+            task_id = self.task(brand, c["id"], data["title"], data["dueAt"], assignee=assignee, created_by=actor["userId"])
+            c["timeline"].insert(0, self._event("crm.task.created", "Task created", actor, body=data.get("description"), taskId=task_id,
+                                                details={"title": data["title"], "dueAt": data["dueAt"]}))
+            return {"contactId": c["id"], "taskId": task_id, "rowVersion": 1}
+        return self._once(brand, actor, data, apply)
+
+    def staffCompleteTask(self, brand, actor, data):
+        c = self._contact(brand, data)
+        t = next((t for t in c["tasks"] if t["id"] == data.get("taskId")), None)
+        if t is None:
+            raise Refusal(404, "task_not_found")
+        if (brand, actor["userId"], data["commandKey"]) not in self.receipts:
+            if t["status"] != "open":
+                raise Refusal(409, "task_closed")
+            if data["expectedRowVersion"] != t["rowVersion"]:
+                raise Refusal(409, "stale_record")
+        def apply():
+            t["status"], t["completedBy"], t["rowVersion"] = "completed", actor["userId"], t["rowVersion"] + 1
+            c["timeline"].insert(0, self._event("crm.task.completed", "Task completed", actor, taskId=t["id"]))
+            return {"contactId": c["id"], "taskId": t["id"], "rowVersion": t["rowVersion"]}
         return self._once(brand, actor, data, apply)
 
     def staffSend(self, brand, actor, data):
@@ -259,7 +311,8 @@ class FakeRelaunch72:
                     continue
                 bucket = totals.setdefault(e["actorUserId"], {k: 0 for k in staff_crm.TOTAL_KEYS})
                 category = {"crm.message.queued": "messages", "crm.call.logged": "calls", "crm.note.added": "notes",
-                            "crm.contact.assigned": "assignments", "crm.appointment.booked": "appointments"}.get(e["type"])
+                            "crm.contact.assigned": "assignments", "crm.appointment.booked": "appointments",
+                            "crm.task.created": "tasksCreated", "crm.task.completed": "tasksCompleted"}.get(e["type"])
                 if e["type"] == "crm.opportunity.stage_changed":
                     category = "salesClosed" if e["details"].get("status") == "won" else "dealsProgressed"
                 if category in ("messages", "calls"):
@@ -613,8 +666,8 @@ def test_owner_filters_activity_by_staff_brand_and_date(team, rl72, admin_client
     rows = dict(re.findall(r'<tr data-person="([^"]+)">(.*?)</tr>', r.text, re.S))
     assert set(rows) == {"Alice Staff", "Bob Staff"}
     numbers = lambda html: [int(n) for n in re.findall(r"<td>(\d+)</td>", html)]
-    assert numbers(rows["Alice Staff"]) == [2, 1, 1, 0, 0, 0, 0, 0]
-    assert numbers(rows["Bob Staff"]) == [0, 0, 0, 1, 0, 1, 0, 0]
+    assert numbers(rows["Alice Staff"]) == [2, 1, 1, 0, 0, 0, 0, 0, 0, 0]
+    assert numbers(rows["Bob Staff"]) == [0, 0, 0, 1, 0, 1, 0, 0, 0, 0]
     calls = [c for c in rl72.calls if c["action"] == "staffActivity"]
     assert {c["brand"] for c in calls} == {"piuk", "kp"} and all(c["actorEmail"] == ADMIN_EMAIL for c in calls)
     assert calls[-1]["from"].startswith("2026-12-01T00:00:00") and calls[-1]["to"].startswith("2026-12-03T00:00:00")
@@ -818,4 +871,129 @@ def test_kpuk_desk_works_existing_contacts_with_messaging_off(team, rl72, admin_
     assert "ok=" in r.headers["location"]
 
     # Nothing was sent from KPUK, and nothing tried to.
+    assert rl72.delivered == [] and not any(c["action"] == "staffSend" for c in rl72.calls)
+
+
+def test_kpuk_follow_up_tasks_named_with_next_task_and_messaging_off(team, rl72, admin_client):
+    """KPUK, no business sender: Alice sets a follow-up for Bob from an existing lead, Bob completes it, and the desk's
+    next task moves on. Who set and who completed each task is on the lead; duplicates, other brands and revocation hold."""
+    alice, bob = team["alice"], team["bob"]
+    landlord, tenant = rl72.lead("kp", "Existing Landlord"), rl72.lead("kp", "Existing Tenant")
+    piuk_lead = team["lead"]
+    founder_task = rl72.task("kp", landlord, "Send the landlord pack", "2026-12-12T10:00:00+00:00")
+    piuk_task = rl72.task("piuk", piuk_lead, "PIUK follow-up", "2026-12-09T10:00:00+00:00")
+    path = f"/desk/kp/leads/{landlord}"
+    assert rl72.senders["kp"] == []
+
+    # Bob is on PIUK only so far: the KPUK lead and its task forms are not his.
+    assert bob.get(path).status_code == 403
+    assert bob.post(f"{path}/task", data={"title": "x", "due": "2026-12-10T09:00", "key": "k" * 24}).status_code == 403
+    assert bob.post(f"{path}/tasks/{founder_task}/complete", data={"version": "1", "key": "k" * 24}).status_code == 403
+    assert "err=" not in admin_client.post(f"/team/{team['bob_id']}/grant", data={"brand": "kp"}).headers["location"]
+    alice_kp, bob_kp = _rl72_id(team["alice_id"], "kp"), _rl72_id(team["bob_id"], "kp")
+
+    # Before any desk task, the founder's existing task is next, with no recorded setter.
+    assert "Send the landlord pack" in bob.get("/desk/kp").text
+    page = alice.get(path).text
+    assert re.search(r"<p data-next-task>Next: <strong>Send the landlord pack</strong>", page) and "Set before the desk" in page
+    assert f'action="{path}/send"' not in page
+
+    # Missing title or due time: refused here, nothing reaches Relaunch72.
+    calls = len(rl72.calls)
+    for data, message in (({"title": " ", "due": "2026-12-10T17:30"}, "Say+what"), ({"title": "Call back", "due": "tomorrow"}, "Choose+when")):
+        r = alice.post(f"{path}/task", data={**data, "key": _form_key(page, f"{path}/task")})
+        assert message in r.headers["location"]
+    assert len(rl72.calls) == calls
+
+    # Alice sets a follow-up for Bob, due before the founder's. UK time is sent as UTC (GMT in December).
+    form = {"title": "Call back about the managed service", "due": "2026-12-10T17:30", "assignee": bob_kp,
+            "notes": "Landlord asked for a call after 5pm", "key": _form_key(page, f"{path}/task")}
+    r = alice.post(f"{path}/task", data=form)
+    assert "ok=Follow-up+task+added" in r.headers["location"]
+    sent = rl72.calls[-1]
+    assert (sent["action"], sent["actorEmail"], sent["actorUserId"], sent["dueAt"], sent["assigneeUserId"]) == \
+        ("staffCreateTask", ALICE[0], alice_kp, "2026-12-10T17:30:00+00:00", bob_kp)
+    # The same form sent again (a double click or a refresh) is done once.
+    r = alice.post(f"{path}/task", data=form)
+    assert "Already+done" in r.headers["location"]
+    assert len(rl72.contacts["kp"][landlord]["tasks"]) == 2
+    follow_up = next(t for t in rl72.contacts["kp"][landlord]["tasks"] if t["createdBy"] == alice_kp)
+    # A PIUK-only person cannot be given a KPUK task.
+    rl72.members["kp"].pop(rl72.users[BOB[0]]["userId"])
+    r = alice.post(f"{path}/task", data={"title": "x", "due": "2026-12-11T09:00", "assignee": bob_kp, "key": _form_key(alice.get(path).text, f"{path}/task")})
+    assert "no+longer+has+access" in r.headers["location"]
+    rl72.members["kp"][rl72.users[BOB[0]]["userId"]] = "active"
+
+    # The queue and the lead now show Alice's follow-up for Bob as next, with who set it; the timeline names Alice.
+    queue = bob.get("/desk/kp").text
+    row = queue.split("Existing Landlord")[1].split("</tr>")[0]
+    assert "Call back about the managed service" in row and "10 Dec 2026 17:30" in row and "Bob Staff" in row
+    bob_page = bob.get(path).text
+    assert re.search(r"<p data-next-task>Next: <strong>Call back about the managed service</strong> · 10 Dec 2026 17:30 · Bob Staff", bob_page)
+    item = bob_page.split('data-event="crm.task.created"')[1].split("</li>")[0]
+    assert "<span data-by>Alice Staff</span>" in item and "for Bob Staff" in item and "set by <span data-task-created-by>Alice Staff" in item
+    assert "Landlord asked for a call after 5pm" in item
+    alice_old_page = alice.get(path).text          # Alice keeps an old copy of the page open
+
+    # Cross-brand: the KPUK task through the PIUK desk, and PIUK's task through KPUK's lead, are refused.
+    r = alice.post(f"/desk/piuk/leads/{landlord}/tasks/{follow_up['id']}/complete", data={"version": "1", "key": "k" * 24})
+    assert "not+in+this+brand" in r.headers["location"] and follow_up["status"] == "open"
+    r = alice.post(f"{path}/tasks/{piuk_task}/complete", data={"version": "1", "key": "k" * 24})
+    assert "not+on+this+lead" in r.headers["location"]
+
+    # Bob marks it done; a double click is done once; Alice's later click from her old page says it was already done.
+    done = f"{path}/tasks/{follow_up['id']}/complete"
+    done_form = {"version": "1", "key": _form_key(bob_page, done)}
+    assert "ok=Task+completed" in bob.post(done, data=done_form).headers["location"]
+    assert "Already+done" in bob.post(done, data=done_form).headers["location"]
+    r = alice.post(done, data={"version": "1", "key": _form_key(alice_old_page, done)})
+    assert "already+completed" in r.headers["location"]
+    assert (follow_up["status"], follow_up["completedBy"]) == ("completed", bob_kp)
+
+    # The desk after the next task is completed: the founder's task is next again, in the queue and on the lead.
+    queue = alice.get("/desk/kp").text
+    assert "Send the landlord pack" in queue.split("Existing Landlord")[1].split("</tr>")[0]
+    page = alice.get(path).text
+    assert re.search(r"<p data-next-task>Next: <strong>Send the landlord pack</strong>", page)
+    assert f'data-task="{follow_up["id"]}"' not in page
+    item = page.split('data-event="crm.task.completed"')[1].split("</li>")[0]
+    assert "<span data-by>Bob Staff</span>" in item and "set by <span data-task-created-by>Alice Staff" in item \
+        and "completed by <span data-task-completed-by>Bob Staff" in item
+    # A stale version of an open task is a task message, not a deal one.
+    r = alice.post(f"{path}/tasks/{founder_task}/complete", data={"version": "7", "key": _form_key(page, f"{path}/tasks/{founder_task}/complete")})
+    assert "changed+this+task" in r.headers["location"]
+    page = alice.get(path).text
+    assert "ok=" in alice.post(f"{path}/tasks/{founder_task}/complete",
+                               data={"version": "1", "key": _form_key(page, f"{path}/tasks/{founder_task}/complete")}).headers["location"]
+    assert '<p class="muted" data-next-task>No open tasks.</p>' in alice.get(path).text
+    assert '<span class="muted">None</span></td>' in alice.get("/desk/kp").text.split("Existing Landlord")[1].split("</tr>")[0]
+
+    # Revocation: Alice sets herself a task on the tenant, then loses KPUK.
+    tpath = f"/desk/kp/leads/{tenant}"
+    r = alice.post(f"{tpath}/task", data={"title": "Ask for references", "due": "2026-12-11T09:00", "key": _form_key(alice.get(tpath).text, f"{tpath}/task")})
+    assert "ok=" in r.headers["location"] and rl72.calls[-1].get("assigneeUserId") is None    # "Me": Relaunch72 assigns the setter
+    stale_key = _form_key(alice.get(tpath).text, f"{tpath}/task")
+    assert "ok=" in admin_client.post(f"/team/{team['alice_id']}/revoke", data={"brand": "kp"}).headers["location"]
+    assert alice.post(f"{tpath}/task", data={"title": "after", "due": "2026-12-11T09:00", "key": stale_key}).status_code == 403
+    tenant_task = rl72.contacts["kp"][tenant]["tasks"][0]
+    assert alice.post(f"{tpath}/tasks/{tenant_task['id']}/complete", data={"version": "1", "key": "k" * 24}).status_code == 403
+    page = bob.get(tpath).text
+    assert f'value="{alice_kp}"' not in page.split('id="task-assignee"')[1].split("</select>")[0]
+    r = bob.post(f"{tpath}/task", data={"title": "x", "due": "2026-12-11T09:00", "assignee": alice_kp, "key": _form_key(page, f"{tpath}/task")})
+    assert "no+longer+has+access" in r.headers["location"]
+    task_row = page.split(f'data-task="{tenant_task["id"]}"')[1].split("</li>")[0]
+    assert 'for Alice Staff <span class="status status-revoked">left</span>' in task_row and "Set by <span data-task-created-by>Alice Staff" in task_row
+    r = bob.post(f"{tpath}/tasks/{tenant_task['id']}/complete", data={"version": "1", "key": _form_key(page, f"{tpath}/tasks/{tenant_task['id']}/complete")})
+    assert "ok=Task+completed" in r.headers["location"]
+    page = admin_client.get(tpath).text
+    item = page.split('data-event="crm.task.completed"')[1].split("</li>")[0]
+    assert "<span data-by>Bob Staff</span>" in item and "set by <span data-task-created-by>Alice Staff" in item
+    assert 'Alice Staff</span> <span class="status status-revoked">no longer on the team' in page
+
+    # Activity totals count tasks per person; nothing was sent from KPUK, and nothing tried to.
+    activity = admin_client.get("/desk/activity?brand=kp&from=2026-12-01&to=2026-12-03").text
+    assert "<th>Tasks set</th><th>Tasks done</th>" in activity
+    report = staff_crm.merge_totals({"kp": rl72.staffActivity("kp", {**rl72.owner, "canManage": True}, {"from": "", "to": ""})})
+    totals = {p["actor"]["name"]: (p["tasksCreated"], p["tasksCompleted"]) for p in report}
+    assert totals == {"Alice Staff": (2, 1), "Bob Staff": (0, 2)}
     assert rl72.delivered == [] and not any(c["action"] == "staffSend" for c in rl72.calls)

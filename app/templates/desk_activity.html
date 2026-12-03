@@ -23,11 +23,11 @@
 <section class="panel mt-2" aria-labelledby="people-h"><h2 id="people-h">By person</h2>
   {% if people %}
   <div class="table-scroll"><table class="data desk-totals">
-    <thead><tr><th>Person</th><th>Outreach</th><th>Calls</th><th>Messages</th><th>Appointments</th><th>Deals progressed</th><th>Sales closed</th><th>Notes</th><th>Reassignments</th></tr></thead>
+    <thead><tr><th>Person</th><th>Outreach</th><th>Calls</th><th>Messages</th><th>Appointments</th><th>Deals progressed</th><th>Sales closed</th><th>Notes</th><th>Reassignments</th><th>Tasks set</th><th>Tasks done</th></tr></thead>
     <tbody>{% for row in people %}<tr data-person="{{ row.actor.name }}">
       <td><strong>{{ row.actor.name }}</strong>{% if row.actor.status == "revoked" %} <span class="status status-revoked">left</span>{% endif %}<br><span class="help">{% for b in row.brands %}{{ label(b) }}{% if not loop.last %}, {% endif %}{% endfor %}</span></td>
       <td>{{ row.outreach }}</td><td>{{ row.calls }}</td><td>{{ row.messages }}</td><td>{{ row.appointments }}</td>
-      <td>{{ row.dealsProgressed }}</td><td>{{ row.salesClosed }}</td><td>{{ row.notes }}</td><td>{{ row.assignments }}</td></tr>{% endfor %}</tbody>
+      <td>{{ row.dealsProgressed }}</td><td>{{ row.salesClosed }}</td><td>{{ row.notes }}</td><td>{{ row.assignments }}</td><td>{{ row.tasksCreated }}</td><td>{{ row.tasksCompleted }}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<p class="muted">No activity in this period.</p>{% endif %}
 </section>

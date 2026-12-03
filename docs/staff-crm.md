@@ -9,7 +9,7 @@ Prop Invest UK (`piuk`) and KPUK (`kp`).
 | | Account owner (role `admin`) | Staff (role `staff`) |
 | --- | --- | --- |
 | Group HQ screens | All, as before | Only `/desk`, `/desk/activity` and `/password` |
-| Shared queue, leads, notes, calls, assign, deal stages, appointments, contact updates, send and reply | Every desk brand | Only the brands granted to them |
+| Shared queue, leads, notes, calls, assign, deal stages, appointments, follow-up tasks, contact updates, send and reply | Every desk brand | Only the brands granted to them |
 | Staff logins, brand access (`/team`) | Yes | No (403) |
 | Business senders (`/team/senders`) | Yes | No (403) |
 | Activity view | Everyone; filter by person, brand and date | Their own |
@@ -43,6 +43,21 @@ On the lead timeline, three things are kept apart:
 - the person who acted;
 - the current lead owner (each reassignment shows from → to);
 - the business sender the customer sees.
+
+Follow-up tasks are internal: nothing is sent to the customer. From a lead,
+anyone on the brand sets a task with a title, a UK due time and who it is for
+(themselves or anyone else currently on the brand), and marks any open task
+done. Relaunch72's own CRM task service records them:
+
+- each task shows who set it and, once done, who completed it, on the open
+  task list and on the timeline;
+- the queue and the lead show the next open task (soonest due), which moves
+  on as soon as that task is done;
+- the same form sent twice is done once ("Already done"); marking a task done
+  from an old page after someone else completed it says so and changes
+  nothing;
+- a revoked person cannot be given a task, and their open tasks stay on the
+  lead, marked as theirs, for others to complete.
 
 Revoking access, or switching off someone who has left, keeps their name on
 everything they did. They are marked "no longer on the team" and are no

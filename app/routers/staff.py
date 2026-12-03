@@ -1,7 +1,7 @@
 """Named staff CRM access (docs/staff-crm.md).
 
 /desk             the sales desk: each granted brand's shared queue, a lead page with its named timeline and every
-                  day-to-day action (note, call, assign, stage, appointment, contact update, send or reply).
+                  day-to-day action (note, call, assign, stage, appointment, follow-up task, contact update, send or reply).
 /desk/activity    outreach, appointments, deal progress and closed sales by person, brand and date. Staff see their own.
 /team             the account owner's screen: staff logins, brand access (granted and revoked in Relaunch72) and the
                   business senders each brand's staff may send from.
@@ -39,7 +39,11 @@ ACTIVITY_LABELS = {
     "crm.note.added": "Note", "crm.call.logged": "Call", "crm.contact.assigned": "Reassigned",
     "crm.opportunity.stage_changed": "Deal stage", "crm.appointment.booked": "Appointment booked",
     "crm.contact.updated": "Contact updated", "crm.message.queued": "Message sent", "crm.message.received": "Message received",
+    "crm.task.created": "Task created", "crm.task.completed": "Task completed",
 }
+# A task's own wording for refusals Relaunch72 shares with deals.
+TASK_REFUSALS = {"stale_record": "Someone changed this task a moment ago. Refresh and try again.",
+                 "invalid_state": "That task is no longer open. Refresh to see its current state."}
 
 
 def _no_store(response):
@@ -162,19 +166,19 @@ def desk_lead(brand: str, contact_id: str, request: Request, db: Session = Depen
     ctx = {"user": user, "section": "desk", "brand": brand, "label": label, "lead": lead, "problem": "",
            "sendable": sendable, "inbound": inbound, "outcomes": CALL_OUTCOMES, "activity_label": ACTIVITY_LABELS,
            "stage_names": {s["id"]: s["name"] for s in lead.get("stages", [])}, "when": _when,
-           "keys": {name: staff_crm.new_key() for name in ("note", "call", "assign", "stage", "appointment", "contact", "send", "reply")}}
+           "keys": {name: staff_crm.new_key() for name in ("note", "call", "assign", "stage", "appointment", "task", "done", "contact", "send", "reply")}}
     ctx.update({"email_status": staff_crm.EMAIL_STATUS, "email_events": staff_crm.EMAIL_EVENTS, "reason": staff_crm.email_reason})
     return _no_store(render(request, "desk_lead.html", ctx))
 
 
-def _act(db: Session, user: User, brand: str, contact_id: str, action: str, ok: str, **payload):
+def _act(db: Session, user: User, brand: str, contact_id: str, action: str, ok: str, refusals: dict | None = None, **payload):
     """Run one lead action and come back to the lead with its outcome."""
     brand = _desk_brand(db, user, brand)
     contact_id = _uuid(contact_id)
     try:
         result = staff_crm.call(user, brand, action, actor_user_id=_actor_id(db, user, brand), contactId=contact_id, **payload)
     except StaffCrmRefused as refused:
-        return go(_lead_path(brand, contact_id), err=str(refused))
+        return go(_lead_path(brand, contact_id), err=(refusals or {}).get(refused.code, str(refused)))
     if result.get("disposition") == "replayed":
         ok = "Already done: that form had been submitted before, so nothing was repeated."
     elif action == "staffSend":
@@ -243,6 +247,30 @@ def lead_appointment(brand: str, contact_id: str, starts: str = Form(""), minute
     return _act(db, user, brand, contact_id, "staffAppointment", "Appointment booked.",
                 startsAt=local.astimezone(timezone.utc).isoformat(), durationMinutes=duration, location=_text(location, 200),
                 notes=_text(notes, 2000) or None, assigneeUserId=_uuid(assignee) if assignee else None, commandKey=_key(key))
+
+
+@router.post("/desk/{brand}/leads/{contact_id}/task")
+def lead_task(brand: str, contact_id: str, title: str = Form(""), due: str = Form(""), assignee: str = Form(""), notes: str = Form(""),
+              key: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require_user)):
+    """An internal follow-up on this lead: nothing is sent to the customer. Relaunch72 records who set it."""
+    if not title.strip():
+        return go(_lead_path(brand, contact_id), err="Say what the follow-up is.")
+    try:
+        local = datetime.strptime(due.strip(), "%Y-%m-%dT%H:%M").replace(tzinfo=LONDON)
+    except ValueError:
+        return go(_lead_path(brand, contact_id), err="Choose when the follow-up is due.")
+    return _act(db, user, brand, contact_id, "staffCreateTask", "Follow-up task added.", title=_text(title, 240),
+                dueAt=local.astimezone(timezone.utc).isoformat(), assigneeUserId=_uuid(assignee) if assignee else None,
+                description=_text(notes, 2000) or None, commandKey=_key(key))
+
+
+@router.post("/desk/{brand}/leads/{contact_id}/tasks/{task_id}/complete")
+def lead_task_complete(brand: str, contact_id: str, task_id: str, version: str = Form(""), key: str = Form(""),
+                       db: Session = Depends(get_db), user: User = Depends(require_user)):
+    if not version.isdigit():
+        return go(_lead_path(brand, contact_id), err="Refresh the page and try again.")
+    return _act(db, user, brand, contact_id, "staffCompleteTask", "Task completed.", refusals=TASK_REFUSALS, taskId=_uuid(task_id),
+                expectedRowVersion=int(version), commandKey=_key(key))
 
 
 @router.post("/desk/{brand}/leads/{contact_id}/contact")
