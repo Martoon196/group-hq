@@ -23,8 +23,14 @@
         · <time>{{ when(item.at) }}</time></div>
       <div>{{ item.subject }}</div>
       {% if item.owner %}<div class="help" data-owner-change>Owner: {{ item.owner.from.name if item.owner.from else "unassigned" }} → {{ item.owner.to.name if item.owner.to else "unassigned" }}</div>{% endif %}
-      {% if item.sender %}<div class="help" data-sender>Customer sees: {{ item.sender.label }} &lt;{{ item.sender.address }}&gt;{% if item.sender.transport == "test" %} · test transport{% endif %}</div>{% endif %}
-      {% if item.delivery %}<div class="help">Delivery: <span class="status status-{{ 'active' if item.delivery.status in ('test_delivered', 'received') else 'failed' if item.delivery.status == 'failed' else 'pending' }}">{{ item.delivery.status|replace("_", " ") }}</span>{% if item.delivery.error %} {{ item.delivery.error }}{% endif %}</div>{% endif %}
+      {% if item.sender %}<div class="help" data-sender>Customer sees: {{ item.sender.label }} &lt;{{ item.sender.address }}&gt;{% if item.sender.transport == "test" %} · test transport{% elif item.sender.transport == "postmark_connection" %} · brand email{% endif %}</div>{% endif %}
+      {% if item.delivery %}{% set d = item.delivery %}<div class="help" data-delivery="{{ d.status }}">Delivery: <span class="status status-{{ 'active' if d.status in ('test_delivered', 'received', 'delivered', 'provider_accepted') else 'failed' if d.status == 'failed' else 'pending' }}">{{ email_status.get(d.status, d.status|replace("_", " ")) }}</span>
+        {%- if d.status == "failed" and d.failureCode %}: {{ reason(d.failureCode) }}{% elif d.status == "failed" and d.error %}: {{ d.error }}{% endif %}
+        {%- if d.status == "queued" and d.holdReason %} · waiting: {{ reason(d.holdReason) }}{% endif %}
+        {%- if d.status == "queued" and d.nextAttemptAt %} · next try {{ when(d.nextAttemptAt) }}{% endif %}
+        {%- if d.attempts and d.attempts > 1 %} · {{ d.attempts }} attempts{% endif %}</div>
+        {% if d.events %}<details class="help" data-delivery-history><summary>Delivery history</summary><ul>{% for e in d.events %}<li data-delivery-event="{{ e.kind }}">{{ when(e.at) }} · {{ email_events.get(e.kind, e.kind) }}{% if e.attempt %} (attempt {{ e.attempt }}){% endif %}{% if e.code and e.code != "reconcile" %}: {{ reason(e.code) }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+      {% endif %}
       {% if item.details.outcome %}<div class="help">Outcome: {{ outcomes.get(item.details.outcome, item.details.outcome) }}{% if item.details.durationMinutes %} · {{ item.details.durationMinutes }} min{% endif %}</div>{% endif %}
       {% if item.details.startsAt %}<div class="help">When: {{ when(item.details.startsAt) }}{% if item.details.location %} · {{ item.details.location }}{% endif %}</div>{% endif %}
       {% if item.details.toStageId %}<div class="help">Stage: {{ stage_names.get(item.details.fromStageId, "?") }} → {{ stage_names.get(item.details.toStageId, "?") }}</div>{% endif %}

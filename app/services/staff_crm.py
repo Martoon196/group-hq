@@ -60,7 +60,82 @@ MESSAGES = {
     "user_not_active": "That person's CRM user is not active. Check it in Relaunch72.",
     "already_in_use": "That is already in use.",
     "staff_unavailable": "The staff CRM is not switched on for this brand yet.",
+    "staff_email_unavailable": "Staff email is not available in this brand's CRM yet (Relaunch72 migration 0161).",
 }
+
+# Why a staff email is waiting or did not go (Relaunch72 0161 hold and failure codes), as a sentence.
+EMAIL_REASONS = {
+    "sending_off": "staff email is not switched on yet; it stays queued",
+    "brand_not_enabled": "staff email is not switched on for this brand",
+    "not_connected": "the brand's email connection is not connected",
+    "not_live": "the brand's email connection is not sending yet",
+    "not_allowed": "the founder has switched this brand's email off",
+    "not_approved": "the brand's email has not been approved for live sending",
+    "needs_test": "the brand's email connection needs a passed test",
+    "needs_footer": "the brand's email connection needs its business name and address",
+    "owner_paused": "the brand's email is paused",
+    "paused": "the brand's email is paused by sender protection",
+    "account_held": "email sending is held for the account",
+    "off": "the brand's email protection is off",
+    "sample_wait": "the first emails are being checked before more go",
+    "sample_held": "the first emails are held for review",
+    "cap": "the brand's sending limit for now is reached",
+    "daily_cap": "the brand's daily sending limit is reached",
+    "hourly_cap": "the brand's hourly sending limit is reached",
+    "test_limit": "the test-email limit for this hour is reached",
+    "switched_off_here": "stored email connections are switched off on this server",
+    "unreadable": "the brand's email connection could not be opened",
+    "unavailable": "the brand's email settings could not be read",
+    "sender_not_on_connection": "the sender address is not on the brand's approved email domain",
+    "test_mode_recipient": "the brand's email is in test mode, so only its test addresses receive email",
+    "protection_unavailable": "sender protection could not be checked",
+    "connection_unavailable": "the provider cannot be asked yet",
+    "provider_unavailable": "the provider could not be reached",
+    "retry_scheduled": "the provider was busy; it will try again automatically",
+    "outcome_unknown": "the provider did not answer; it is checked before anything is sent again",
+    "opted_out": "the contact opted out",
+    "permission_withdrawn": "the contact withdrew permission",
+    "contact_archived": "the contact is archived",
+    "point_removed": "the contact detail was removed",
+    "channel_mismatch": "the sender cannot reach that contact detail",
+    "sender_unavailable": "the sender was switched off",
+    "sender_changed": "the sender's sending route changed after it was queued",
+    "staff_access_revoked": "the person who sent it no longer has access",
+    "workspace_inactive": "the brand's CRM is not active",
+    "expired": "it waited more than 72 hours",
+    "gave_up": "the provider kept failing after 5 attempts",
+    "inactive_recipient": "the recipient's address is inactive at the provider",
+    "invalid_address": "the recipient's address is not valid",
+    "sender_refused": "the provider refused the sender",
+    "reserved_address": "the address is a reserved test address",
+    "bounced": "the email bounced",
+    "hard_bounce": "the email bounced",
+}
+EMAIL_STATUS = {"queued": "Queued", "dispatching": "Sending", "provider_accepted": "Accepted by provider", "delivered": "Delivered",
+                "test_delivered": "Recorded (test)", "failed": "Not delivered", "received": "Received"}
+EMAIL_EVENTS = {"claimed": "Looked up the last attempt", "held": "Held", "provider_accepted": "Accepted by provider",
+                "reconciled": "Found at the provider", "retry_scheduled": "Will retry", "outcome_unknown": "No answer from provider",
+                "failed": "Not sent", "delivered": "Delivered", "bounced": "Bounced"}
+
+
+def email_reason(code: str | None) -> str:
+    return EMAIL_REASONS.get(code or "", (code or "").replace("_", " "))
+
+
+def send_outcome(result: dict) -> tuple[str, str]:
+    """('ok' | 'err', sentence) for what happened to a staff message just sent."""
+    status, code = result.get("status"), result.get("code")
+    if status == "test_delivered":
+        return "ok", "Message recorded from the business sender (test transport)."
+    if status in ("provider_accepted", "delivered"):
+        return "ok", f"Email handed to the provider from {result.get('senderAddress')}. Its delivery shows on the timeline."
+    if status == "failed":
+        return "err", f"Not sent: {email_reason(code)}. It shows on the timeline as not delivered."
+    if status == "dispatching":
+        return "ok", "Sent to the provider, which has not answered yet. It is checked before anything is sent again."
+    if code:
+        return "ok", f"Saved and queued: {email_reason(code)}. It goes automatically when that clears."
+    return "ok", "Saved and queued."
 
 
 class StaffCrmRefused(Exception):

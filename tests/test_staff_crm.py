@@ -46,6 +46,8 @@ class FakeRelaunch72:
         self.stage_names = {v: k for k, v in self.stage_ids.items()}
         self.calls: list[dict] = []
         self.delivered: list[dict] = []
+        # What Relaunch72 0161 reports for a send from a sender bound to the brand's email connection (first in, first out).
+        self.email_outcomes: list[dict] = []
 
     # -- fixtures -------------------------------------------------------------------------------------------------
     def lead(self, brand, name, *, email_consent="granted"):
@@ -227,14 +229,25 @@ class FakeRelaunch72:
             raise Refusal(409, "opted_out")
         def apply():
             message_id = str(uuid.uuid4())
-            self.delivered.append({"from": sender["address"], "to": point["value"], "body": data["body"], "by": actor["name"]})
+            outcome = {"status": "test_delivered"}
+            if sender["transport"] == "postmark_connection":
+                outcome = self.email_outcomes.pop(0) if self.email_outcomes else {"status": "provider_accepted"}
+            if outcome["status"] in ("test_delivered", "provider_accepted"):
+                self.delivered.append({"from": sender["address"], "to": point["value"], "body": data["body"], "by": actor["name"]})
             c["messages"].append({"id": message_id, "direction": "outbound", "channel": sender["channel"], "body": data["body"],
                                   "subject": data.get("subject"), "sender": dict(sender), "pointId": point["id"],
-                                  "at": "2026-12-02T09:05:00Z", "status": "test_delivered"})
+                                  "at": "2026-12-02T09:05:00Z", "status": outcome["status"]})
+            delivery = {"messageId": message_id, "status": outcome["status"]}
+            if sender["transport"] == "postmark_connection":
+                delivery.update({"attempts": 1, "holdReason": outcome.get("code") if outcome["status"] == "queued" else None,
+                                 "failureCode": outcome.get("code") if outcome["status"] == "failed" else None, "nextAttemptAt": None,
+                                 "events": [{"attempt": 1, "kind": "provider_accepted", "code": None, "at": "2026-12-02T09:05:01Z"}]
+                                 if outcome["status"] == "provider_accepted" else []})
             c["timeline"].insert(0, self._event("crm.message.queued", data.get("subject") or "Message", actor, body=data["body"],
                                                 sender={k: sender[k] for k in ("id", "label", "address", "transport")},
-                                                delivery={"messageId": message_id, "status": "test_delivered"}))
-            return {"contactId": c["id"], "messageId": message_id, "senderAddress": sender["address"], "status": "test_delivered"}
+                                                delivery=delivery))
+            return {"contactId": c["id"], "messageId": message_id, "senderAddress": sender["address"], "senderTransport": sender["transport"],
+                    "status": outcome["status"], "code": outcome.get("code")}
         return self._once(brand, actor, data, apply)
 
     def staffActivity(self, brand, actor, data):
@@ -280,6 +293,26 @@ class FakeRelaunch72:
                   "transport": "test", "status": "active"}
         self.senders[brand].append(sender)
         return {"senderId": sender["id"]}
+
+    def senderBind(self, brand, actor, data):
+        self._require_manager(actor)
+        sender = next((s for s in self.senders[brand] if s["id"] == data["senderId"]), None)
+        if sender is None:
+            raise Refusal(404, "not_found")
+        if data["transport"] == "postmark_connection" and sender["channel"] != "email":
+            raise Refusal(400, "invalid_sender")
+        sender["transport"] = data["transport"]
+        return {"senderId": sender["id"], "transport": sender["transport"]}
+
+    def staffEmailStatus(self, brand, actor, data):
+        self._require_manager(actor)
+        connected = brand == "kp"
+        return {"mode": "stub", "brandEnabled": connected,
+                "connection": {"status": "verified", "mode": "live", "domain": "kpuk.example", "fromAddress": "hello@kpuk.example",
+                               "sending": "live", "holdReason": None} if connected
+                else {"status": "none", "mode": "off", "domain": None, "fromAddress": None, "sending": "held", "holdReason": "not_connected"},
+                "senders": [{**s, "onConnectionDomain": connected and s["address"].endswith("@kpuk.example")}
+                            for s in self.senders[brand] if s["channel"] == "email"]}
 
     def senderSetStatus(self, brand, actor, data):
         self._require_manager(actor)
@@ -614,3 +647,61 @@ def test_founder_still_reaches_everything_and_desk_without_connection(admin_clie
     with session() as db:
         assert db.scalar(select(User).where(User.email == ADMIN_EMAIL)).role == "admin"
     assert TEST_TOTP_SECRET
+
+
+# ---- KPUK staff email (Relaunch72 0161) ------------------------------------------------------------------------------
+def test_kpuk_staff_email_from_the_approved_sender_shows_who_sent_it_and_each_delivery_state(team, rl72, admin_client):
+    for label_, channel, address in (("Key Properties UK", "email", "hello@kpuk.example"), ("KPUK Sales", "email", "sales@other.example"),
+                                     ("KPUK SMS", "sms", "+447700900555")):
+        assert "ok=" in admin_client.post("/team/senders", data={"brand": "kp", "channel": channel, "sender_label": label_,
+                                                                "address": address}).headers["location"]
+    hello, sales, sms = rl72.senders["kp"]
+    page = admin_client.get("/team/senders?brand=kp").text
+    assert "data-email-status" in page and "Domain <strong>kpuk.example</strong>" in page and "sending (live)" in page
+    # Only the owner binds a sender to the brand's email connection, and only an email sender.
+    assert team["alice"].post(f"/team/senders/{hello['id']}/transport", data={"brand": "kp", "transport": "postmark_connection"}).status_code == 403
+    r = admin_client.post(f"/team/senders/{sms['id']}/transport", data={"brand": "kp", "transport": "postmark_connection"})
+    assert "Only+an+email+sender" in r.headers["location"] and sms["transport"] == "test"
+    for sender in (hello, sales):
+        r = admin_client.post(f"/team/senders/{sender['id']}/transport", data={"brand": "kp", "transport": "postmark_connection"})
+        assert "ok=" in r.headers["location"] and sender["transport"] == "postmark_connection"
+    page = admin_client.get("/team/senders?brand=kp").text
+    assert page.count("Brand email connection") == 2 and "not on the connection's domain" in page
+    bind = [c for c in rl72.calls if c["action"] == "senderBind"]
+    assert bind and all(c["actorEmail"] != ALICE[0] for c in bind)
+    # Prop Invest UK has no connection: shown as held, never as sending.
+    assert "has no email connection yet" in admin_client.get("/team/senders?brand=piuk").text
+
+    lead = rl72.lead("kp", "Kpuk Lead")
+    alice, path = team["alice"], f"/desk/kp/leads/{lead}"
+    point = rl72.contacts["kp"][lead]["points"][0]
+    page = alice.get(path).text
+    r = alice.post(f"{path}/send", data={"route": f"{point['id']}:{hello['id']}", "subject": "Your viewing", "body": "Viewing times attached.",
+                                         "key": _form_key(page, f"{path}/send")})
+    assert "Email+handed+to+the+provider+from+hello%40kpuk.example" in r.headers["location"]
+    send = [c for c in rl72.calls if c["action"] == "staffSend"][-1]
+    assert (send["actorEmail"], send.get("actorUserId")) == (ALICE[0], _rl72_id(team["alice_id"], "kp"))
+    # A sender off the approved domain waits; an opt-out found at dispatch is reported as not sent.
+    rl72.email_outcomes.extend([{"status": "queued", "code": "sender_not_on_connection"}, {"status": "failed", "code": "opted_out"}])
+    page = alice.get(path).text
+    r = alice.post(f"{path}/send", data={"route": f"{point['id']}:{sales['id']}", "body": "From sales", "key": _form_key(page, f"{path}/send")})
+    assert "Saved+and+queued" in r.headers["location"] and "approved+email+domain" in r.headers["location"]
+    page = alice.get(path).text
+    r = alice.post(f"{path}/send", data={"route": f"{point['id']}:{hello['id']}", "body": "Again", "key": _form_key(page, f"{path}/send")})
+    assert "err=Not+sent" in r.headers["location"] and "opted+out" in r.headers["location"]
+    # Later the accepted email bounces (as Relaunch72 reports it on the next read).
+    accepted = rl72.contacts["kp"][lead]["timeline"][-1]["delivery"]
+    accepted.update({"status": "failed", "failureCode": "hard_bounce", "events": accepted["events"] + [
+        {"attempt": 1, "kind": "bounced", "code": "hard_bounce", "at": "2026-12-02T09:20:00Z"}]})
+
+    page = alice.get(path).text
+    states = re.findall(r'data-delivery="([a-z_]+)"', page)
+    assert states == ["failed", "queued", "failed"]
+    assert "waiting: the sender address is not on the brand&#39;s approved email domain" in page
+    assert "Not delivered</span>: the contact opted out" in page and "Not delivered</span>: the email bounced" in page
+    assert 'data-delivery-event="provider_accepted"' in page and 'data-delivery-event="bounced"' in page
+    assert "Customer sees: Key Properties UK &lt;hello@kpuk.example&gt; · brand email" in page
+    by = re.findall(r"<span data-by>([^<]+)</span>", page)
+    assert by.count("Alice Staff") == 3
+    # Bob was never given KPUK: he cannot open the lead or send from its senders.
+    assert team["bob"].get(path).status_code in (303, 403)

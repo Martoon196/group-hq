@@ -5,13 +5,23 @@
 <div class="page-title"><span class="eyebrow">Sales desk</span><h1>Business senders</h1>
   <div class="actions">{% for b in brands %}<a class="btn btn-sm{% if b == brand %} btn-primary{% endif %}" href="/team/senders?brand={{ b }}">{{ label(b) }}</a> {% endfor %}</div></div>
 <section class="panel"><p>Staff send and reply only from these {{ label(brand) }} senders; the customer sees the sender, never the staff member's own address. Replies always leave from the sender the customer wrote to.</p>
-  <p class="help">This release connects senders to a test transport only: messages are recorded, not delivered to a real inbox or phone.</p></section>
+  <p class="help">A sender on the test transport records messages without delivering them. An email sender can instead send through {{ label(brand) }}'s own approved email connection (Connect email in Relaunch72); its address must be on that connection's domain.</p></section>
 {% if problem %}<div class="flash flash-err">{{ problem }}</div>{% endif %}
+{% if email %}<section class="panel mt-2" data-email-status><h2>{{ label(brand) }} email connection</h2>
+  {% if email.connection and email.connection.status != "none" %}
+  <p>Domain <strong>{{ email.connection.domain or "?" }}</strong> · connection {{ email.connection.status|replace("_", " ") }} · mode {{ email.connection.mode }} ·
+    {% if email.connection.sending in ("live", "test") %}<span class="status status-active">sending ({{ email.connection.sending }})</span>{% else %}<span class="status status-pending">held: {{ reason(email.connection.holdReason) }}</span>{% endif %}</p>
+  {% else %}<p class="muted">{{ label(brand) }} has no email connection yet. Connect and verify its domain in Relaunch72 (Connect email), pass the test and get live sending approved first.</p>{% endif %}
+  <p class="help">Staff email on this server: <strong>{{ email.mode }}</strong>{% if not email.brandEnabled %} · not switched on for {{ label(brand) }}{% endif %}. Until both are on, staff emails from a connected sender stay queued and are shown as waiting.</p>
+</section>{% endif %}
 <section class="panel mt-2"><h2>{{ label(brand) }} senders</h2>
   {% if senders %}
   <div class="table-scroll"><table class="data">
     <thead><tr><th>Customer sees</th><th>Channel</th><th>Transport</th><th>Status</th><th></th></tr></thead>
-    <tbody>{% for s in senders %}<tr data-sender="{{ s.address }}"><td><strong>{{ s.label }}</strong><br><span class="help">{{ s.address }}</span></td><td>{{ s.channel }}</td><td>{{ s.transport }}</td>
+    <tbody>{% for s in senders %}<tr data-sender="{{ s.address }}"><td><strong>{{ s.label }}</strong><br><span class="help">{{ s.address }}</span></td><td>{{ s.channel }}</td><td>{% if s.transport == "postmark_connection" %}Brand email connection{% if on_domain.get(s.id) == false %} <span class="status status-failed">not on the connection's domain</span>{% endif %}{% else %}Test transport{% endif %}
+        {% if s.channel == "email" and email %}<form method="post" action="/team/senders/{{ s.id }}/transport"><input type="hidden" name="brand" value="{{ brand }}">
+          <input type="hidden" name="transport" value="{{ 'test' if s.transport == 'postmark_connection' else 'postmark_connection' }}">
+          <button class="btn btn-ghost btn-sm" type="submit">{{ "Back to test transport" if s.transport == "postmark_connection" else "Send through brand email" }}</button></form>{% endif %}</td>
       <td><span class="status status-{{ 'active' if s.status == 'active' else 'ended' }}">{{ s.status }}</span></td>
       <td><form method="post" action="/team/senders/{{ s.id }}/status"><input type="hidden" name="brand" value="{{ brand }}"><input type="hidden" name="status" value="{{ 'disabled' if s.status == 'active' else 'active' }}">
         <button class="btn btn-ghost btn-sm" type="submit">{{ "Switch off" if s.status == "active" else "Switch on" }}</button></form></td></tr>{% endfor %}</tbody>

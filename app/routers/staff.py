@@ -163,6 +163,7 @@ def desk_lead(brand: str, contact_id: str, request: Request, db: Session = Depen
            "sendable": sendable, "inbound": inbound, "outcomes": CALL_OUTCOMES, "activity_label": ACTIVITY_LABELS,
            "stage_names": {s["id"]: s["name"] for s in lead.get("stages", [])}, "when": _when,
            "keys": {name: staff_crm.new_key() for name in ("note", "call", "assign", "stage", "appointment", "contact", "send", "reply")}}
+    ctx.update({"email_status": staff_crm.EMAIL_STATUS, "email_events": staff_crm.EMAIL_EVENTS, "reason": staff_crm.email_reason})
     return _no_store(render(request, "desk_lead.html", ctx))
 
 
@@ -176,6 +177,9 @@ def _act(db: Session, user: User, brand: str, contact_id: str, action: str, ok: 
         return go(_lead_path(brand, contact_id), err=str(refused))
     if result.get("disposition") == "replayed":
         ok = "Already done: that form had been submitted before, so nothing was repeated."
+    elif action == "staffSend":
+        kind, sentence = staff_crm.send_outcome(result)
+        return go(_lead_path(brand, contact_id), **{kind: sentence})
     return go(_lead_path(brand, contact_id), ok=ok)
 
 
@@ -433,8 +437,17 @@ def senders(request: Request, db: Session = Depends(get_db), user: User = Depend
         rows = staff_crm.call(user, brand, "staffSenders").get("senders", [])
     except StaffCrmRefused as refused:
         problem = str(refused)
+    # Whether this brand's own email connection would send now (Relaunch72 0161). Absent: the test transport only.
+    email = None
+    if not problem:
+        try:
+            email = staff_crm.call(user, brand, "staffEmailStatus")
+        except StaffCrmRefused:
+            email = None
+    on_domain = {s["id"]: s.get("onConnectionDomain") for s in (email or {}).get("senders", [])}
     return _no_store(render(request, "team_senders.html", {"user": user, "section": "team", "brand": brand, "brands": brands,
-                                                            "label": label, "senders": rows, "problem": problem}))
+                                                            "label": label, "senders": rows, "problem": problem, "email": email,
+                                                            "on_domain": on_domain, "reason": staff_crm.email_reason}))
 
 
 @router.post("/team/senders")
@@ -467,3 +480,20 @@ def sender_status(sender_id: str, brand: str = Form(""), status: str = Form(""),
     audit(db, user, "staff.sender.status", f"brand:{brand}", after={"senderId": sender_id, "status": status})
     db.commit()
     return go(back, ok="Sender switched on." if status == "active" else "Sender switched off. Staff can no longer send from it.")
+
+
+@router.post("/team/senders/{sender_id}/transport")
+def sender_transport(sender_id: str, brand: str = Form(""), transport: str = Form(""), db: Session = Depends(get_db),
+                     user: User = Depends(require_admin)):
+    """Send this email sender through the brand's own approved email connection, or back to the test transport."""
+    back = "/team/senders?" + urlencode({"brand": brand})
+    if brand not in staff_crm.staff_brands() or transport not in ("test", "postmark_connection"):
+        return go(back, err="Choose a brand and how the sender sends.")
+    try:
+        staff_crm.call(user, brand, "senderBind", senderId=_uuid(sender_id), transport=transport)
+    except StaffCrmRefused as refused:
+        return go(back, err=str(refused) if refused.code != "invalid_sender" else "Only an email sender can use the brand's email connection.")
+    audit(db, user, "staff.sender.transport", f"brand:{brand}", after={"senderId": sender_id, "transport": transport})
+    db.commit()
+    return go(back, ok="Sender now sends through the brand's email connection, when that connection is approved and sending."
+              if transport == "postmark_connection" else "Sender is back on the test transport.")

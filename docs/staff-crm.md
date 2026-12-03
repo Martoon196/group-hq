@@ -68,8 +68,11 @@ Contact permission stays with Relaunch72:
    - They then land on the sales desk.
 4. **Business senders: add each brand's email or number.**
    - Staff send only from these.
-   - This release supports the **test transport only**. Messages are recorded
-     in Relaunch72, not delivered.
+   - A new sender starts on the **test transport**: messages are recorded in
+     Relaunch72, not delivered.
+   - An email sender can be switched to **"Send through brand email"**
+     (owner only). It then sends through the brand's own approved email
+     connection in Relaunch72 (see "Staff email" below).
 5. **When someone leaves: "Has left: switch off".**
    - Every brand is revoked in Relaunch72, then the login is switched off.
 
@@ -101,3 +104,26 @@ Rollout is not part of this change. In order:
    - the second brand gives 403;
    - revocation blocks new work and keeps the history.
 5. Invite real staff only after that.
+
+## Staff email (Key Properties UK first)
+
+Needs Relaunch72 migration `0161_group_hq_staff_email`; design in Relaunch72
+`docs/group-hq-staff-email.md`.
+
+- `/team/senders` shows the brand's email connection: its domain, whether it
+  would send now (or why it is held), the Relaunch72 mode
+  (`GHQ_STAFF_EMAIL`: off, stub or live) and whether the brand is enabled
+  there.
+- The owner binds an email sender with "Send through brand email"
+  (`senderBind`, audited as `staff.sender.transport`). A sender whose address
+  is not on the connection's domain is flagged; its messages are held, never
+  sent.
+- On the lead page each email shows the member of staff who sent it, the
+  business sender ("brand email"), and its state: queued (with the hold
+  reason), sending, accepted by provider, delivered or not delivered (with
+  the reason). Attempts, the next try and a delivery history are listed.
+- Relaunch72 re-checks the workspace, sender, staff access and opt-outs before
+  every hand-over, and a retried request never sends twice.
+
+Before live sending, KPUK's connection must be allow-listed, verified, tested
+and approved in Relaunch72, and the KPUK sender added and bound here.
