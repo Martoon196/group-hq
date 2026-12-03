@@ -331,6 +331,8 @@ table.data td.detail { max-width: 46ch; word-break: break-word; }
 .desk-timeline { list-style: none; margin: 0; padding: 0; }
 .desk-event { border-left: 3px solid var(--line); padding: .5rem 0 .7rem .9rem; margin-bottom: .4rem; }
 .desk-event-head { font-size: .92rem; }
+.desk-tasks { list-style: none; margin: 0 0 1rem; padding: 0; }
+.desk-tasks li { border-left: 3px solid var(--line); padding: .4rem 0 .6rem .8rem; margin-bottom: .4rem; }
 .desk-body { white-space: pre-wrap; margin: .3rem 0 0; }
 .desk-points { list-style: none; margin: 0; padding: 0; }
 .desk-points li { margin-bottom: .5rem; }

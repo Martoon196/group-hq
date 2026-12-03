@@ -2,7 +2,7 @@ name: Group HQ tests
 
 on:
   push:
-    branches: [codex/ghq-webinars-release-20261110, codex/ghq-wa-pairing-20261106, codex/ghq-unified-inbox-20261106, codex/ghq-personal-inbox-release-20261106]
+    branches: [codex/ghq-webinars-release-20261110, codex/ghq-wa-pairing-20261106, codex/ghq-unified-inbox-20261106, codex/ghq-personal-inbox-release-20261106, claude/kpuk-staff-email]
   pull_request:
     branches: [main]
   workflow_dispatch:

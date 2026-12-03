@@ -44,6 +44,8 @@ MESSAGES = {
     "point_mismatch": "A reply goes to the contact detail the customer wrote from. Nothing was sent.",
     "sender_unavailable": "That sender is switched off. Choose another.",
     "assignee_unavailable": "That person no longer has access to this brand.",
+    "task_not_found": "That task is not on this lead in this brand's CRM.",
+    "task_closed": "That task was already completed. Refresh to see who completed it.",
     "contact_not_found": "That lead is not in this brand's CRM.",
     "not_found": "That record was not found in this brand's CRM.",
     "stale_record": "Someone changed this deal a moment ago. Refresh and try again.",
@@ -164,7 +166,8 @@ def report_window(start: str | None, end: str | None) -> tuple[datetime, datetim
     return start_day, end_day + timedelta(days=1)
 
 
-TOTAL_KEYS = ("outreach", "calls", "messages", "appointments", "dealsProgressed", "salesClosed", "notes", "assignments")
+TOTAL_KEYS = ("outreach", "calls", "messages", "appointments", "dealsProgressed", "salesClosed", "notes", "assignments",
+              "tasksCreated", "tasksCompleted")
 
 
 def merge_totals(per_brand: dict[str, dict]) -> list[dict]:

@@ -27,6 +27,7 @@
       {% if item.delivery %}<div class="help">Delivery: <span class="status status-{{ 'active' if item.delivery.status in ('test_delivered', 'received') else 'failed' if item.delivery.status == 'failed' else 'pending' }}">{{ item.delivery.status|replace("_", " ") }}</span>{% if item.delivery.error %} {{ item.delivery.error }}{% endif %}</div>{% endif %}
       {% if item.details.outcome %}<div class="help">Outcome: {{ outcomes.get(item.details.outcome, item.details.outcome) }}{% if item.details.durationMinutes %} · {{ item.details.durationMinutes }} min{% endif %}</div>{% endif %}
       {% if item.details.startsAt %}<div class="help">When: {{ when(item.details.startsAt) }}{% if item.details.location %} · {{ item.details.location }}{% endif %}</div>{% endif %}
+      {% if item.task %}<div class="help" data-task-line>Task: {{ item.task.title }}{% if item.task.dueAt %} · due {{ when(item.task.dueAt) }}{% endif %}{% if item.task.assignee %} · for {{ item.task.assignee.name }}{% endif %}{% if item.task.createdBy %} · set by <span data-task-created-by>{{ item.task.createdBy.name }}</span>{% endif %}{% if item.task.completedBy %} · completed by <span data-task-completed-by>{{ item.task.completedBy.name }}</span>{% endif %}</div>{% endif %}
       {% if item.details.toStageId %}<div class="help">Stage: {{ stage_names.get(item.details.fromStageId, "?") }} → {{ stage_names.get(item.details.toStageId, "?") }}</div>{% endif %}
       {% if item.body %}<p class="desk-body">{{ item.body }}</p>{% endif %}
     </li>
@@ -120,7 +121,25 @@
     <div class="field"><label for="assignee">With</label><select id="assignee" name="assignee"><option value="">Me</option>{% for m in lead.members if m.userId != lead.actor.userId %}<option value="{{ m.userId }}">{{ m.name }}</option>{% endfor %}</select></div>
     <div class="field"><label for="appt-notes">Notes</label><textarea id="appt-notes" name="notes" maxlength="2000"></textarea></div>
     <div class="form-actions"><button class="btn btn-sm" type="submit">Book</button></div></form>
-  {% if lead.tasks %}<h3 class="mt-1">Open tasks</h3><ul>{% for t in lead.tasks %}<li>{{ t.title }} · {{ when(t.dueAt) }}{% if t.assignee %} · {{ t.assignee.name }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+</section>
+
+<section class="panel mt-1" aria-labelledby="tasks-h"><h2 id="tasks-h">Follow-up tasks</h2>
+  <p class="help">Internal only: nothing is sent to the customer.</p>
+  {% if lead.nextTask %}<p data-next-task>Next: <strong>{{ lead.nextTask.title }}</strong> · {{ when(lead.nextTask.dueAt) }}{% if lead.nextTask.assignee %} · {{ lead.nextTask.assignee.name }}{% endif %}</p>
+  {% else %}<p class="muted" data-next-task>No open tasks.</p>{% endif %}
+  {% if lead.tasks %}<ul class="desk-tasks">{% for t in lead.tasks %}
+    <li data-task="{{ t.id }}"><strong>{{ t.title }}</strong> · due {{ when(t.dueAt) }}
+      {% if t.assignee %} · for {{ t.assignee.name }}{% if t.assignee.status == "revoked" %} <span class="status status-revoked">left</span>{% endif %}{% endif %}
+      <br><span class="help">{% if t.createdBy %}Set by <span data-task-created-by>{{ t.createdBy.name }}</span>{% if t.createdAt %} on {{ when(t.createdAt) }}{% endif %}{% else %}Set before the desk{% endif %}</span>
+      <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/tasks/{{ t.id }}/complete" class="mt-1"><input type="hidden" name="key" value="{{ keys.done }}-{{ loop.index }}">
+        <input type="hidden" name="version" value="{{ t.rowVersion }}"><button class="btn btn-sm" type="submit">Mark done</button></form></li>
+  {% endfor %}</ul>{% endif %}
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/task" class="form"><input type="hidden" name="key" value="{{ keys.task }}">
+    <div class="field"><label for="task-title">Follow-up</label><input id="task-title" name="title" required maxlength="240" placeholder="e.g. Call back about the managed service"></div>
+    <div class="field"><label for="task-due">Due (UK)</label><input id="task-due" name="due" type="datetime-local" required></div>
+    <div class="field"><label for="task-assignee">For</label><select id="task-assignee" name="assignee"><option value="">Me</option>{% for m in lead.members if m.userId != lead.actor.userId %}<option value="{{ m.userId }}">{{ m.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="task-notes">Notes</label><textarea id="task-notes" name="notes" maxlength="2000"></textarea></div>
+    <div class="form-actions"><button class="btn btn-sm" type="submit">Add task</button></div></form>
 </section>
 
 <section class="panel mt-1"><h2>Update contact</h2>

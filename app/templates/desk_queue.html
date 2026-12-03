@@ -17,7 +17,7 @@
       <td><a href="/desk/{{ brand }}/leads/{{ lead.id }}"><strong>{{ lead.name }}</strong></a><br><span class="help">{{ lead.lifecycle }}</span></td>
       <td>{% if lead.owner %}{{ lead.owner.name }}{% if lead.owner.status == "revoked" %} <span class="status status-revoked">left</span>{% endif %}{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
       <td>{% if lead.opportunity %}{{ lead.opportunity.stage }} <span class="status status-{{ 'active' if lead.opportunity.status == 'won' else 'pending' if lead.opportunity.status == 'open' else 'ended' }}">{{ lead.opportunity.status }}</span>{% else %}<span class="muted">None</span>{% endif %}</td>
-      <td>{{ when(lead.nextTaskAt) }}</td>
+      <td data-next-task>{% if lead.nextTask %}{{ lead.nextTask.title }}<br><span class="help">{{ when(lead.nextTask.dueAt) }}{% if lead.nextTask.assignee %} · {{ lead.nextTask.assignee.name }}{% if lead.nextTask.assignee.status == "revoked" %} (left){% endif %}{% endif %}</span>{% elif lead.nextTaskAt %}{{ when(lead.nextTaskAt) }}{% else %}<span class="muted">None</span>{% endif %}</td>
       <td>{{ when(lead.lastActivityAt) }}</td>
       <td>{{ lead.source or "" }}</td>
     </tr>
