@@ -14,7 +14,7 @@
     <nav class="app-nav" aria-label="Sales desk">
       <a href="/desk"{% if section == "desk" %} class="is-active"{% endif %}>Sales desk</a>
       <a href="/desk/activity"{% if section == "desk_activity" %} class="is-active"{% endif %}>My activity</a>
-      <a href="{{ url_for('training_home').path }}"{% if section == "training" %} class="is-active" aria-current="true"{% endif %}>Training</a>
+      <a href="/desk/training"{% if section == "training" %} class="is-active" aria-current="true"{% endif %}>Training</a>
     </nav>
     {% else %}
     <nav class="app-nav" aria-label="Group HQ">
@@ -24,7 +24,7 @@
       <a href="/acquisitions"{% if section == "acquisitions" %} class="is-active"{% endif %}>Property deals</a>
       <a href="/crm"{% if section == "crm" %} class="is-active"{% endif %}>CRM &amp; follow-up</a>
       <a href="/desk"{% if section in ("desk", "desk_activity", "team") %} class="is-active"{% endif %}>Sales desk &amp; team</a>
-      <a href="{{ url_for('training_home').path }}"{% if section == "training" %} class="is-active" aria-current="true"{% endif %}>Training</a>
+      <a href="/desk/training"{% if section == "training" %} class="is-active" aria-current="true"{% endif %}>Training</a>
       <a href="/webinars"{% if section == "webinars" %} class="is-active"{% endif %}>Webinars</a>
       <a href="/people"{% if section == "people" %} class="is-active"{% endif %}>People</a>
       <a href="/mentees"{% if section == "mentees" %} class="is-active"{% endif %}>Mentees</a>
