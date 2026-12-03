@@ -2,7 +2,7 @@
 {% set title = "Sales desk | Group HQ" %}
 {% block content %}
 <div class="page-title"><span class="eyebrow">Sales desk</span><h1>Your brands</h1>
-  {% if user.is_admin %}<div class="actions"><a class="btn btn-sm" href="/team">Staff &amp; senders</a> <a class="btn btn-sm" href="/desk/activity">Team activity</a></div>{% endif %}
+  {% if user.is_admin %}<div class="actions"><a class="btn btn-sm" href="/team">Staff &amp; brand access</a> <a class="btn btn-sm" href="/desk/activity">Team activity</a></div>{% endif %}
 </div>
 {% if not configured %}<section class="panel"><strong>Not connected yet.</strong> The signed CRM connection to Relaunch72 needs setting up before anyone can work leads here.</section>{% endif %}
 {% if brands %}
