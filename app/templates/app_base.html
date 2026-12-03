@@ -13,6 +13,7 @@
     {# Staff navigation for the sales desk and its training. #}
     <nav class="app-nav" aria-label="Sales desk">
       <a href="/desk"{% if section == "desk" %} class="is-active"{% endif %}>Sales desk</a>
+      <a href="/desk/pipeline"{% if section == "desk_pipeline" %} class="is-active" aria-current="page"{% endif %}>Pipeline</a>
       <a href="/desk/activity"{% if section == "desk_activity" %} class="is-active"{% endif %}>My activity</a>
       <a href="/desk/training"{% if section == "training" %} class="is-active" aria-current="true"{% endif %}>Training</a>
     </nav>
@@ -24,6 +25,7 @@
       <a href="/acquisitions"{% if section == "acquisitions" %} class="is-active"{% endif %}>Property deals</a>
       <a href="/crm"{% if section == "crm" %} class="is-active"{% endif %}>CRM &amp; follow-up</a>
       <a href="/desk"{% if section in ("desk", "desk_activity", "team") %} class="is-active"{% endif %}>Sales desk &amp; team</a>
+      <a href="/desk/pipeline"{% if section == "desk_pipeline" %} class="is-active" aria-current="page"{% endif %}>Staff pipeline</a>
       <a href="/desk/training"{% if section == "training" %} class="is-active" aria-current="true"{% endif %}>Training</a>
       <a href="/webinars"{% if section == "webinars" %} class="is-active"{% endif %}>Webinars</a>
       <a href="/people"{% if section == "people" %} class="is-active"{% endif %}>People</a>
