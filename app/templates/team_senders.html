@@ -1,7 +1,7 @@
 {% extends "app_base.html" %}
 {% set title = "Business senders | Group HQ" %}
 {% block content %}
-<p><a href="/team">← Staff</a></p>
+<p><a href="/team">← Staff</a> · <a href="/team/email/reviews?brand={{ brand }}">Email reviews</a></p>
 <div class="page-title"><span class="eyebrow">Sales desk</span><h1>Business senders</h1>
   <div class="actions">{% for b in brands %}<a class="btn btn-sm{% if b == brand %} btn-primary{% endif %}" href="/team/senders?brand={{ b }}">{{ label(b) }}</a> {% endfor %}</div></div>
 <section class="panel"><p>Staff send and reply only from these {{ label(brand) }} senders; the customer sees the sender, never the staff member's own address. Replies always leave from the sender the customer wrote to.</p>

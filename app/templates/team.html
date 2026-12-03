@@ -2,7 +2,7 @@
 {% set title = "Staff | Group HQ" %}
 {% block content %}
 <div class="page-title"><span class="eyebrow">Sales desk</span><h1>Staff &amp; brand access</h1>
-  <div class="actions"><a class="btn btn-sm" href="/team/senders">Business senders</a> <a class="btn btn-sm" href="/desk/activity">Team activity</a> <a class="btn btn-sm" href="/desk">Sales desk</a></div></div>
+  <div class="actions"><a class="btn btn-sm" href="/team/senders">Business senders</a> <a class="btn btn-sm" href="/team/email/reviews">Email reviews</a> <a class="btn btn-sm" href="/desk/activity">Team activity</a> <a class="btn btn-sm" href="/desk">Sales desk</a></div></div>
 {% if not configured %}<section class="panel"><strong>Not connected yet.</strong> Brand access is granted in Relaunch72 through the signed CRM connection, which needs setting up first.</section>{% endif %}
 {% if error %}<div class="flash flash-err">{{ error }}</div>{% endif %}
 {% if created %}

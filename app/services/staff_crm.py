@@ -64,6 +64,9 @@ MESSAGES = {
     "already_in_use": "That is already in use.",
     "staff_unavailable": "The staff CRM is not switched on for this brand yet.",
     "staff_email_unavailable": "Staff email is not available in this brand's CRM yet (Relaunch72 migration 0161).",
+    "review_closed": "This email's review was already closed. Its record is shown under Closed reviews.",
+    "review_not_open": ("This email no longer needs review: Postmark has answered for it, or it is not held for review. "
+                        "Nothing was recorded. Refresh to see what Postmark confirmed."),
 }
 
 # Why a staff email is waiting or did not go (Relaunch72 0161 hold and failure codes), as a sentence.
@@ -129,7 +132,15 @@ EMAIL_STATUS = {"queued": "Queued", "dispatching": "Sending", "unconfirmed": "No
 EMAIL_EVENTS = {"claimed": "Looked up the last attempt", "held": "Held", "provider_accepted": "Accepted by provider",
                 "reconciled": "Found at the provider", "retry_scheduled": "Will retry", "outcome_unknown": "No answer from provider",
                 "failed": "Not sent", "delivered": "Delivered", "bounced": "Bounced", "looked_up": "Checked with the provider",
-                "review_needed": "Needs review", "complained": "Contact stopped email"}
+                "review_needed": "Needs review", "complained": "Contact stopped email",
+                "review_closed": "Review closed by the owner (unconfirmed)"}
+# What Postmark has confirmed about an email held for review (Relaunch72 0163 `provider.confirmed`). An empty look-up is
+# not evidence either way, so "none" never reads as sent or as not sent.
+PROVIDER_CONFIRMED = {"none": "Nothing confirmed by Postmark yet", "accepted": "Accepted by Postmark",
+                      "delivered": "Delivered (Postmark recorded the delivery)", "bounced": "Bounced (reported by Postmark)",
+                      "complained": "Accepted by Postmark; the contact then reported it as spam",
+                      "failed": "Not delivered"}
+REVIEW_OUTCOMES = {"unconfirmed": "Unconfirmed"}
 
 
 def email_reason(code: str | None) -> str:

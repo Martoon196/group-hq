@@ -144,6 +144,20 @@ Needs Relaunch72 migrations `0161_group_hq_staff_email` and
   have gone, so Relaunch72 only checks with the provider and never sends it
   again. After 24 hours unconfirmed it shows **Needs review** (check with the
   contact before sending again).
+- **Email reviews** (`/team/email/reviews`, owner only; Relaunch72 0163). Each
+  email held as Needs review shows who sent it, the business sender, the
+  contact, when it was handed to Postmark, and what Postmark has confirmed
+  (nothing yet, with how many checks and the next one; accepted; delivered;
+  bounced; complaint; not delivered). The owner closes a review as
+  **Unconfirmed** with a required note. Relaunch72 records the owner's name,
+  the time, the note and the outcome on the lead timeline ("Email review
+  closed") and Group HQ writes `staff.email_review.close` to its audit log.
+  Closing never re-sends the email and never marks it delivered: Postmark is
+  still checked, and a late acceptance, delivery or bounce shows under Closed
+  reviews and on the lead beside the review. A form submitted twice applies
+  once ("Already done"); an email Postmark answered for in the meantime is
+  refused with nothing recorded. Staff cannot open the screen. Needs 0163 in
+  Relaunch72; without it the screen says reviews are not available yet.
 - A verified bounce stops email to that address in the brand: the next send
   is refused with "This contact's email address bounced".
 - Relaunch72's "Connect email" now also makes and verifies the Postmark

@@ -40,6 +40,7 @@ ACTIVITY_LABELS = {
     "crm.opportunity.stage_changed": "Deal stage", "crm.appointment.booked": "Appointment booked",
     "crm.contact.updated": "Contact updated", "crm.message.queued": "Message sent", "crm.message.received": "Message received",
     "crm.task.created": "Task created", "crm.task.completed": "Task completed",
+    "crm.message.review_closed": "Email review closed",
 }
 # A task's own wording for refusals Relaunch72 shares with deals.
 TASK_REFUSALS = {"stale_record": "Someone changed this task a moment ago. Refresh and try again.",
@@ -451,6 +452,61 @@ def team_reset(user_id: int, request: Request, db: Session = Depends(get_db), us
     db.commit()
     return _no_store(render(request, "team.html", _team_ctx(request, db, user,
                      created={"email": person.email, "name": person.name, "password": password, "reset": True})))
+
+
+# ---- owner review of emails Postmark has not confirmed (Relaunch72 0163) ----------------------------------------------
+@router.get("/team/email/reviews", response_class=HTMLResponse)
+def email_reviews(request: Request, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Each staff email held as "Needs review": who sent it, when it was handed to Postmark and what Postmark has confirmed.
+
+    Closing a review records the owner's reason beside the email. It never re-sends the email and never marks it delivered:
+    Relaunch72 keeps checking with Postmark, and anything Postmark confirms later shows here and on the lead.
+    """
+    brands = staff_crm.staff_brands()
+    brand = request.query_params.get("brand") or (brands[0] if brands else "")
+    if brand not in brands:
+        raise HTTPException(status_code=400, detail="Choose a brand.")
+    reviews, problem = {"open": [], "closed": []}, ""
+    try:
+        answer = staff_crm.call(user, brand, "staffEmailReviews")
+        reviews = {"open": answer.get("open") or [], "closed": answer.get("closed") or []}
+    except StaffCrmRefused as refused:
+        problem = "Email reviews are not available in this brand's CRM yet (Relaunch72 migration 0163)." \
+            if refused.code in ("invalid_action", "staff_email_unavailable") else str(refused)
+    ctx = {"user": user, "section": "team", "brand": brand, "brands": brands, "label": label, "reviews": reviews, "problem": problem,
+           "when": _when, "reason": staff_crm.email_reason, "email_status": staff_crm.EMAIL_STATUS,
+           "email_events": staff_crm.EMAIL_EVENTS, "confirmed": staff_crm.PROVIDER_CONFIRMED,
+           "outcomes": staff_crm.REVIEW_OUTCOMES, "keys": {item["messageId"]: staff_crm.new_key() for item in reviews["open"]}}
+    return _no_store(render(request, "team_email_reviews.html", ctx))
+
+
+@router.post("/team/email/reviews/{message_id}/close")
+def email_review_close(message_id: str, brand: str = Form(""), outcome: str = Form(""), reason: str = Form(""), key: str = Form(""),
+                       db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Close one review as "Unconfirmed" with the owner's note. Relaunch72 records it on the lead; the email is untouched."""
+    back = "/team/email/reviews?" + urlencode({"brand": brand})
+    if brand not in staff_crm.staff_brands():
+        return go(back, err="Choose a brand.")
+    message_id = _uuid(message_id)
+    if outcome not in staff_crm.REVIEW_OUTCOMES:
+        return go(back, err="An email Postmark has not confirmed can only be closed as Unconfirmed.")
+    note = _text(reason, 2000)
+    if not note:
+        return go(back, err="Write what you found out (for example, what the contact said) before closing the review.")
+    command_key = _key(key)
+    try:
+        result = staff_crm.call(user, brand, "staffEmailReviewClose", messageId=message_id, outcome=outcome, reason=note,
+                                commandKey=command_key)
+    except StaffCrmRefused as refused:
+        return go(back, err=str(refused))
+    if result.get("disposition") == "replayed":
+        return go(back, ok="Already done: that form had been submitted before, so nothing was repeated.")
+    audit(db, user, "staff.email_review.close", f"brand:{brand}",
+          after={"messageId": message_id, "outcome": outcome, "reason": note, "reviewId": result.get("reviewId"),
+                 "activityId": result.get("activityId"), "messageStatus": result.get("messageStatus")})
+    db.commit()
+    return go(back, ok="Review closed as Unconfirmed and recorded on the lead's timeline. The email was not sent again; "
+                       "Postmark is still checked and anything it confirms later shows here.")
 
 
 # ---- business senders ---------------------------------------------------------------------------------------------

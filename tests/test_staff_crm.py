@@ -23,6 +23,7 @@ from app import config
 from app.models import AuditLog, StaffBrandAccess, User
 from app.services import staff_crm
 from app.services.inbox_crm import PATH
+from app.services.staff_crm import StaffCrmRefused
 from tests.conftest import ADMIN_EMAIL, TEST_TOTP_SECRET, forget_last_code, login, session
 
 SECRET = "staff-desk-test-credential-" * 2
@@ -366,6 +367,75 @@ class FakeRelaunch72:
                 else {"status": "none", "mode": "off", "domain": None, "fromAddress": None, "sending": "held", "holdReason": "not_connected"},
                 "senders": [{**s, "onConnectionDomain": connected and s["address"].endswith("@kpuk.example")}
                             for s in self.senders[brand] if s["channel"] == "email"]}
+
+    # -- owner review of emails Postmark has not confirmed (Relaunch72 0163) -------------------------------------------
+    def _held_emails(self, brand):
+        """Each staff email on a lead's timeline with its delivery: (contact, timeline item, delivery)."""
+        for c in self.contacts[brand].values():
+            for item in c["timeline"]:
+                if item["type"] == "crm.message.queued" and item.get("delivery") and "attempts" in item["delivery"]:
+                    yield c, item, item["delivery"]
+
+    @staticmethod
+    def _evidence(d):
+        """What Postmark has confirmed, as 0163 reports it from 0162's own records: never 'delivered' without a delivery."""
+        events = d.get("events") or []
+        looked = [e for e in events if e["kind"] in ("looked_up", "review_needed")]
+        base = {"lookups": d.get("lookups", 0), "lastLookedAt": looked[-1]["at"] if looked else None, "nextLookupAt": d.get("nextAttemptAt")}
+        last = lambda kind: next((e for e in reversed(events) if e["kind"] == kind), None)
+        if d["status"] == "delivered" and last("delivered"):
+            return {**base, "confirmed": "delivered", "at": last("delivered")["at"], "code": None}
+        if d["status"] == "failed" and last("bounced"):
+            return {**base, "confirmed": "bounced", "at": last("bounced")["at"], "code": d.get("failureCode")}
+        if d["status"] == "provider_accepted":
+            found = last("reconciled") or last("provider_accepted")
+            return {**base, "confirmed": "accepted", "at": found["at"] if found else None, "code": None}
+        return {**base, "confirmed": "none", "at": None, "code": None}
+
+    def _review_item(self, brand, c, item, d):
+        point = c["points"][0]
+        return {"messageId": d["messageId"], "contact": {"id": c["id"], "name": c["name"]}, "to": point["value"],
+                "sender": {"label": item["sender"]["label"], "address": item["sender"]["address"]}, "subject": item["subject"],
+                "sentBy": item["actor"], "queuedAt": item["at"], "attemptedAt": "2026-12-02T09:05:01Z", "status": d["status"],
+                "holdReason": d.get("holdReason"), "attempts": d.get("attempts", 1), "lookups": d.get("lookups", 0),
+                "provider": self._evidence(d), "events": d.get("events") or [], "review": d.get("review")}
+
+    def staffEmailReviews(self, brand, actor, data):
+        self._require_manager(actor)
+        held = [self._review_item(brand, c, item, d) for c, item, d in self._held_emails(brand)]
+        return {"open": [r for r in held if r["review"] is None and r["status"] == "unconfirmed" and r["holdReason"] == "needs_review"],
+                "closed": [r for r in held if r["review"] is not None]}
+
+    def staffEmailReviewClose(self, brand, actor, data):
+        self._require_manager(actor)
+        if data.get("outcome") != "unconfirmed" or not (data.get("reason") or "").strip():
+            raise Refusal(400, "invalid_request")
+        key = (brand, actor["userId"], data["commandKey"])
+        payload = (data["messageId"], data["outcome"], data["reason"])
+        if key in self.receipts:
+            if self.receipts[key].get("_payload") != payload:
+                raise Refusal(409, "request_conflict")
+            return {k: v for k, v in self.receipts[key].items() if k != "_payload"} | {"disposition": "replayed"}
+        found = next(((c, item, d) for c, item, d in self._held_emails(brand) if d["messageId"] == data["messageId"]), None)
+        if found is None:
+            raise Refusal(404, "not_found")
+        c, item, d = found
+        if d.get("review"):
+            raise Refusal(409, "review_closed")
+        if d["status"] != "unconfirmed" or d.get("holdReason") != "needs_review":
+            raise Refusal(409, "review_not_open")
+        closed_at = "2026-12-03T12:00:00Z"
+        activity = self._event("crm.message.review_closed", "Email review closed: unconfirmed", actor, body=data["reason"],
+                               sender=item["sender"], delivery=d)
+        d["review"] = {"outcome": "unconfirmed", "reason": data["reason"], "closedBy": self._person(actor["userId"]),
+                       "closedAt": closed_at, "activityId": activity["id"], "messageStatusAtClose": d["status"],
+                       "lookupsAtClose": d.get("lookups", 0)}
+        d["events"].append({"attempt": 0, "kind": "review_closed", "code": None, "at": closed_at})
+        c["timeline"].insert(0, activity)
+        result = {"messageId": d["messageId"], "reviewId": str(uuid.uuid4()), "activityId": activity["id"], "closedAt": closed_at,
+                  "messageStatus": d["status"], "outcome": "unconfirmed"}
+        self.receipts[key] = {**result, "_payload": payload}
+        return {**result, "disposition": "applied"}
 
     def senderSetStatus(self, brand, actor, data):
         self._require_manager(actor)
@@ -997,3 +1067,140 @@ def test_kpuk_follow_up_tasks_named_with_next_task_and_messaging_off(team, rl72,
     totals = {p["actor"]["name"]: (p["tasksCreated"], p["tasksCompleted"]) for p in report}
     assert totals == {"Alice Staff": (2, 1), "Bob Staff": (0, 2)}
     assert rl72.delivered == [] and not any(c["action"] == "staffSend" for c in rl72.calls)
+
+
+def test_owner_reviews_emails_postmark_has_not_confirmed_without_resending_or_claiming_delivery(team, rl72, admin_client):
+    """Relaunch72 0163 through the owner screen: who sent it, when it was attempted, what Postmark confirmed; the owner closes
+    a review as Unconfirmed with a note; staff and other brands are refused; duplicates apply once; late Postmark answers
+    show beside the review; nothing is ever re-sent or shown as delivered without Postmark's record. Synthetic data only."""
+    admin_client.post("/team/senders", data={"brand": "kp", "channel": "email", "sender_label": "Key Properties UK", "address": "hello@kpuk.example"})
+    hello = rl72.senders["kp"][0]
+    admin_client.post(f"/team/senders/{hello['id']}/transport", data={"brand": "kp", "transport": "postmark_connection"})
+    alice = team["alice"]
+    held = {}
+    for name in ("Lost Lead", "Later Found", "Later Bounced", "Found First"):
+        lead = rl72.lead("kp", name)
+        path, point = f"/desk/kp/leads/{lead}", rl72.contacts["kp"][lead]["points"][0]
+        rl72.email_outcomes.append({"status": "unconfirmed", "code": "outcome_unknown", "hold": "confirming"})
+        page = alice.get(path).text
+        alice.post(f"{path}/send", data={"route": f"{point['id']}:{hello['id']}", "subject": f"Viewing for {name}", "body": "Viewing times",
+                                         "key": _form_key(page, f"{path}/send")})
+        d = rl72.contacts["kp"][lead]["timeline"][0]["delivery"]
+        # 24 hours on, 0162 holds it for review: three empty look-ups, still checked every 6 hours.
+        d.update({"holdReason": "needs_review", "lookups": 3, "nextAttemptAt": "2026-12-03T15:05:01Z", "events": [
+            {"attempt": 1, "kind": "outcome_unknown", "code": None, "at": "2026-12-02T09:05:01Z"},
+            {"attempt": 1, "kind": "looked_up", "code": "not_found", "at": "2026-12-02T09:07:01Z"},
+            {"attempt": 1, "kind": "review_needed", "code": "not_found", "at": "2026-12-03T09:05:01Z"}]})
+        held[name] = {"lead": lead, "path": path, "delivery": d, "id": d["messageId"]}
+    sends = len([c for c in rl72.calls if c["action"] == "staffSend"])
+    assert sends == 4 and rl72.delivered == []
+
+    def audits():
+        with session() as db:
+            return [row for row in db.scalars(select(AuditLog).where(AuditLog.action == "staff.email_review.close"))]
+
+    # Staff cannot open the screen or close a review; the bridge refuses staff as well.
+    assert alice.get("/team/email/reviews?brand=kp").status_code in (303, 403)
+    lost = held["Lost Lead"]
+    assert alice.post(f"/team/email/reviews/{lost['id']}/close", data={"brand": "kp", "outcome": "unconfirmed", "reason": "x",
+                                                                      "key": "staffkey-123456"}).status_code == 403
+    assert all(c["action"] != "staffEmailReviewClose" for c in rl72.calls)
+    with pytest.raises(StaffCrmRefused) as refused:
+        with session() as db:
+            staff_crm.call(db.scalar(select(User).where(User.email == ALICE[0])), "kp", "staffEmailReviews")
+    assert refused.value.code == "owner_only"
+
+    # The owner's screen: who sent it, when it was attempted, what Postmark has confirmed.
+    page = admin_client.get("/team/email/reviews?brand=kp")
+    assert page.status_code == 200 and page.headers["Cache-Control"] == "no-store"
+    text = page.text
+    assert text.count("data-review-open=") == 4 and "data-review-closed=" not in text
+    assert text.count('<td data-sent-by>Alice Staff') == 4 and "From Key Properties UK &lt;hello@kpuk.example&gt;" in text
+    assert "02 Dec 2026 09:05" in text and text.count('data-confirmed="none"') == 4
+    assert "Nothing confirmed by Postmark yet" in text and "Checked with Postmark 3 times" in text and "next check 03 Dec 2026 15:05" in text
+    assert 'data-confirmed="delivered"' not in text and 'data-confirmed="accepted"' not in text
+    assert "never sent again automatically" in text
+
+    # Another brand: Prop Invest UK has nothing to review, and a KPUK email cannot be closed through it.
+    assert "data-review-open=" not in admin_client.get("/team/email/reviews?brand=piuk").text
+    r = admin_client.post(f"/team/email/reviews/{lost['id']}/close", data={"brand": "piuk", "outcome": "unconfirmed", "reason": "Wrong brand",
+                                                                          "key": staff_crm.new_key()})
+    assert "err=" in r.headers["location"] and "not+found" in r.headers["location"]
+    assert admin_client.post(f"/team/email/reviews/{lost['id']}/close", data={"brand": "elsewhere", "outcome": "unconfirmed",
+                                                                             "reason": "x", "key": staff_crm.new_key()}).headers["location"].count("err=") == 1
+
+    # Only "Unconfirmed", and only with a note: refused here before Relaunch72 is asked.
+    before = len(rl72.calls)
+    for form in ({"outcome": "delivered", "reason": "They got it"}, {"outcome": "unconfirmed", "reason": "   "}):
+        r = admin_client.post(f"/team/email/reviews/{lost['id']}/close", data={"brand": "kp", "key": staff_crm.new_key(), **form})
+        assert "err=" in r.headers["location"]
+    assert len(rl72.calls) == before and lost["delivery"].get("review") is None
+
+    # Close one review, from the form as drawn.
+    key = _form_key(text, f"/team/email/reviews/{lost['id']}/close")
+    note = "Phoned the contact on 3 Dec: they have not seen the email. Will resend by hand from the desk if they ask."
+    r = admin_client.post(f"/team/email/reviews/{lost['id']}/close", data={"brand": "kp", "outcome": "unconfirmed", "reason": note, "key": key})
+    assert "ok=Review+closed+as+Unconfirmed" in r.headers["location"] and "not+sent+again" in r.headers["location"]
+    close = [c for c in rl72.calls if c["action"] == "staffEmailReviewClose" and c["brand"] == "kp"]
+    assert len(close) == 1 and close[0]["actorEmail"] == ADMIN_EMAIL and close[0]["outcome"] == "unconfirmed" and close[0]["reason"] == note
+    rows = audits()
+    assert len(rows) == 1 and rows[0].entity == "brand:kp" and rows[0].actor == ADMIN_EMAIL
+    assert note in json.dumps(rows[0].after) and lost["id"] in json.dumps(rows[0].after)
+    # The email itself is untouched: still unconfirmed and held, never marked delivered or re-sent.
+    assert (lost["delivery"]["status"], lost["delivery"]["holdReason"]) == ("unconfirmed", "needs_review")
+
+    # Duplicates: the same form again applies once; the same key with another note is refused; a fresh close is refused.
+    r = admin_client.post(f"/team/email/reviews/{lost['id']}/close", data={"brand": "kp", "outcome": "unconfirmed", "reason": note, "key": key})
+    assert "Already+done" in r.headers["location"] and len(audits()) == 1
+    r = admin_client.post(f"/team/email/reviews/{lost['id']}/close", data={"brand": "kp", "outcome": "unconfirmed", "reason": "Different", "key": key})
+    assert "already+used" in r.headers["location"] and len(audits()) == 1
+    r = admin_client.post(f"/team/email/reviews/{lost['id']}/close", data={"brand": "kp", "outcome": "unconfirmed", "reason": "Again", "key": staff_crm.new_key()})
+    assert "already+closed" in r.headers["location"] and len(audits()) == 1
+    assert lost["delivery"]["review"]["reason"] == note
+
+    # The lead timeline, as staff see it: who closed it, when, the outcome and the note; never "Delivered".
+    page = alice.get(lost["path"]).text
+    assert page.count('data-event="crm.message.review_closed"') == 1 and "Email review closed" in page
+    review_item = page.split('data-event="crm.message.review_closed"')[1].split("</li>")[0]
+    assert "<span data-by>Founder</span>" in review_item and note in review_item and "03 Dec 2026 12:00" in review_item
+    assert "data-reviewed" in page and "Review closed: Unconfirmed" in page and "Reviewed by <span data-review-by>Founder</span>" in page
+    assert 'data-delivery="delivered"' not in page and "Delivered</span>" not in page and 'data-delivery-event="review_closed"' in page
+
+    # Late Postmark answers. Found First is found before its review is closed: nothing to review, nothing recorded.
+    first = held["Found First"]
+    first["delivery"].update({"status": "provider_accepted", "holdReason": None, "nextAttemptAt": None})
+    first["delivery"]["events"].append({"attempt": 1, "kind": "reconciled", "code": None, "at": "2026-12-03T11:00:00Z"})
+    page = admin_client.get("/team/email/reviews?brand=kp").text
+    assert page.count("data-review-open=") == 2
+    r = admin_client.post(f"/team/email/reviews/{first['id']}/close", data={"brand": "kp", "outcome": "unconfirmed", "reason": "Too late",
+                                                                            "key": staff_crm.new_key()})
+    assert "no+longer+needs+review" in r.headers["location"] and len(audits()) == 1 and "review" not in first["delivery"]
+
+    # Later Found and Later Bounced are closed first, then Postmark answers: delivered and bounced show beside the review.
+    for name in ("Later Found", "Later Bounced"):
+        item = held[name]
+        r = admin_client.post(f"/team/email/reviews/{item['id']}/close", data={"brand": "kp", "outcome": "unconfirmed",
+                                                                              "reason": f"No reply from {name}", "key": _form_key(page, f"/team/email/reviews/{item['id']}/close")})
+        assert "ok=" in r.headers["location"]
+    found, bounced = held["Later Found"]["delivery"], held["Later Bounced"]["delivery"]
+    found.update({"status": "delivered", "holdReason": None, "nextAttemptAt": None})
+    found["events"] += [{"attempt": 1, "kind": "reconciled", "code": None, "at": "2026-12-03T18:00:00Z"},
+                        {"attempt": 1, "kind": "delivered", "code": None, "at": "2026-12-03T18:00:05Z"}]
+    bounced.update({"status": "failed", "holdReason": None, "failureCode": "hard_bounce", "nextAttemptAt": None})
+    bounced["events"].append({"attempt": 1, "kind": "bounced", "code": "hard_bounce", "at": "2026-12-03T19:00:00Z"})
+    page = admin_client.get("/team/email/reviews?brand=kp").text
+    assert "data-review-open=" not in page and page.count("data-review-closed=") == 3
+    closed = {mid: page.split(f'data-review-closed="{mid}"')[1].split("</tr>")[0] for mid in (lost["id"], held["Later Found"]["id"], held["Later Bounced"]["id"])}
+    assert 'data-confirmed="none"' in closed[lost["id"]] and "data-late-evidence" not in closed[lost["id"]]
+    assert note in closed[lost["id"]] and "closed by <span data-closed-by>Founder</span>" in closed[lost["id"]]
+    assert 'data-confirmed="delivered"' in closed[held["Later Found"]["id"]] and "03 Dec 2026 18:00" in closed[held["Later Found"]["id"]]
+    assert "data-late-evidence" in closed[held["Later Found"]["id"]] and "No reply from Later Found" in closed[held["Later Found"]["id"]]
+    assert 'data-confirmed="bounced"' in closed[held["Later Bounced"]["id"]] and "the email bounced" in closed[held["Later Bounced"]["id"]]
+    # On the lead the late delivery shows as Postmark recorded it, with the review still on record.
+    page = alice.get(held["Later Found"]["path"]).text
+    assert 'data-delivery="delivered"' in page and "Reviewed by <span data-review-by>Founder</span>" in page and "data-reviewed" not in page
+    assert len(audits()) == 3
+
+    # Nothing was ever re-sent: four sends from the desk, none by a review, and no delivery recorded by the transport.
+    assert len([c for c in rl72.calls if c["action"] == "staffSend"]) == sends and rl72.delivered == []
+    assert all(len([m for m in rl72.contacts["kp"][h["lead"]]["messages"]]) == 1 for h in held.values())
