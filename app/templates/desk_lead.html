@@ -26,8 +26,9 @@
       {% if item.sender %}<div class="help" data-sender>Customer sees: {{ item.sender.label }} &lt;{{ item.sender.address }}&gt;{% if item.sender.transport == "test" %} · test transport{% elif item.sender.transport == "postmark_connection" %} · brand email{% endif %}</div>{% endif %}
       {% if item.delivery %}{% set d = item.delivery %}<div class="help" data-delivery="{{ d.status }}">Delivery: <span class="status status-{{ 'active' if d.status in ('test_delivered', 'received', 'delivered', 'provider_accepted') else 'failed' if d.status == 'failed' else 'pending' }}">{{ email_status.get(d.status, d.status|replace("_", " ")) }}</span>
         {%- if d.status == "failed" and d.failureCode %}: {{ reason(d.failureCode) }}{% elif d.status == "failed" and d.error %}: {{ d.error }}{% endif %}
-        {%- if d.status == "queued" and d.holdReason %} · waiting: {{ reason(d.holdReason) }}{% endif %}
-        {%- if d.status == "queued" and d.nextAttemptAt %} · next try {{ when(d.nextAttemptAt) }}{% endif %}
+        {%- if d.status in ("queued", "unconfirmed") and d.holdReason == "needs_review" %} · <strong class="status status-failed" data-review>Needs review</strong>: {{ reason(d.holdReason) }}
+        {%- elif d.status in ("queued", "unconfirmed") and d.holdReason %} · waiting: {{ reason(d.holdReason) }}{% endif %}
+        {%- if d.status in ("queued", "unconfirmed") and d.nextAttemptAt %} · {{ "next check with the provider" if d.status == "unconfirmed" else "next try" }} {{ when(d.nextAttemptAt) }}{% endif %}
         {%- if d.attempts and d.attempts > 1 %} · {{ d.attempts }} attempts{% endif %}</div>
         {% if d.events %}<details class="help" data-delivery-history><summary>Delivery history</summary><ul>{% for e in d.events %}<li data-delivery-event="{{ e.kind }}">{{ when(e.at) }} · {{ email_events.get(e.kind, e.kind) }}{% if e.attempt %} (attempt {{ e.attempt }}){% endif %}{% if e.code and e.code != "reconcile" %}: {{ reason(e.code) }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
       {% endif %}

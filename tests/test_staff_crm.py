@@ -225,8 +225,8 @@ class FakeRelaunch72:
                 raise Refusal(409, "sender_unavailable")
             if point is None:
                 raise Refusal(404, "not_found")
-        if point["consent"] == "opted_out":
-            raise Refusal(409, "opted_out")
+        if point["consent"] in ("opted_out", "email_bounced"):
+            raise Refusal(409, point["consent"])
         def apply():
             message_id = str(uuid.uuid4())
             outcome = {"status": "test_delivered"}
@@ -239,7 +239,7 @@ class FakeRelaunch72:
                                   "at": "2026-12-02T09:05:00Z", "status": outcome["status"]})
             delivery = {"messageId": message_id, "status": outcome["status"]}
             if sender["transport"] == "postmark_connection":
-                delivery.update({"attempts": 1, "holdReason": outcome.get("code") if outcome["status"] == "queued" else None,
+                delivery.update({"attempts": 1, "holdReason": outcome.get("hold", outcome.get("code")) if outcome["status"] in ("queued", "unconfirmed") else None,
                                  "failureCode": outcome.get("code") if outcome["status"] == "failed" else None, "nextAttemptAt": None,
                                  "events": [{"attempt": 1, "kind": "provider_accepted", "code": None, "at": "2026-12-02T09:05:01Z"}]
                                  if outcome["status"] == "provider_accepted" else []})
@@ -705,3 +705,35 @@ def test_kpuk_staff_email_from_the_approved_sender_shows_who_sent_it_and_each_de
     assert by.count("Alice Staff") == 3
     # Bob was never given KPUK: he cannot open the lead or send from its senders.
     assert team["bob"].get(path).status_code in (303, 403)
+
+
+def test_kpuk_email_the_provider_may_have_is_shown_as_not_confirmed_then_needs_review_and_a_bounced_address_is_refused(team, rl72, admin_client):
+    admin_client.post("/team/senders", data={"brand": "kp", "channel": "email", "sender_label": "Key Properties UK", "address": "hello@kpuk.example"})
+    hello = rl72.senders["kp"][0]
+    admin_client.post(f"/team/senders/{hello['id']}/transport", data={"brand": "kp", "transport": "postmark_connection"})
+    lead = rl72.lead("kp", "Unconfirmed Lead")
+    alice, path = team["alice"], f"/desk/kp/leads/{lead}"
+    point = rl72.contacts["kp"][lead]["points"][0]
+    # Postmark did not answer: the flash says it may have gone and will not be sent again.
+    rl72.email_outcomes.append({"status": "unconfirmed", "code": "outcome_unknown", "hold": "confirming"})
+    page = alice.get(path).text
+    r = alice.post(f"{path}/send", data={"route": f"{point['id']}:{hello['id']}", "body": "Viewing times", "key": _form_key(page, f"{path}/send")})
+    assert "may+already+have+gone" in r.headers["location"] and "never+sent+again" in r.headers["location"]
+    delivery = rl72.contacts["kp"][lead]["timeline"][0]["delivery"]
+    page = alice.get(path).text
+    assert 'data-delivery="unconfirmed"' in page and "Not confirmed yet" in page and "never sent again automatically" in page
+    assert "data-review" not in page
+    # 24 hours on, Relaunch72 holds it for review (still checked, never re-sent).
+    delivery.update({"holdReason": "needs_review", "nextAttemptAt": "2026-12-03T15:00:00Z", "events": [
+        {"attempt": 1, "kind": "outcome_unknown", "code": None, "at": "2026-12-02T09:05:01Z"},
+        {"attempt": 1, "kind": "looked_up", "code": "not_found", "at": "2026-12-02T09:07:01Z"},
+        {"attempt": 1, "kind": "review_needed", "code": "not_found", "at": "2026-12-03T09:05:01Z"}]})
+    page = alice.get(path).text
+    assert "data-review" in page and "check with the contact before sending again" in page
+    assert "next check with the provider" in page
+    assert 'data-delivery-event="looked_up"' in page and 'data-delivery-event="review_needed"' in page and "Checked with the provider" in page
+    # A verified bounce stopped this address in Relaunch72: the next send is refused with the reason.
+    point["consent"] = "email_bounced"
+    r = alice.post(f"{path}/send", data={"route": f"{point['id']}:{hello['id']}", "body": "Again", "key": _form_key(page, f"{path}/send")})
+    assert "email+address+bounced" in r.headers["location"]
+    assert len([m for m in rl72.contacts["kp"][lead]["messages"]]) == 1

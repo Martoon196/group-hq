@@ -36,6 +36,7 @@ MESSAGES = {
     "owner_only": "Only the account owner can do that.",
     "actor_mismatch": "Your Group HQ login does not match your CRM user. Ask the account owner to check your access.",
     "opted_out": "This contact has opted out of that channel. Nothing was sent.",
+    "email_bounced": "This contact's email address bounced, so email to it is stopped. Nothing was sent.",
     "permission_withdrawn": "This contact has withdrawn permission for that channel. Nothing was sent.",
     "contact_archived": "This contact is archived. Nothing was sent.",
     "point_removed": "That contact detail has been removed. Nothing was sent.",
@@ -92,7 +93,17 @@ EMAIL_REASONS = {
     "connection_unavailable": "the provider cannot be asked yet",
     "provider_unavailable": "the provider could not be reached",
     "retry_scheduled": "the provider was busy; it will try again automatically",
-    "outcome_unknown": "the provider did not answer; it is checked before anything is sent again",
+    "outcome_unknown": "the provider did not answer; it may already have gone, so it is only checked with the provider, never sent again",
+    "confirming": "the provider has not confirmed it yet. It may already have gone, so it is checked with the provider and never sent again automatically",
+    "needs_review": "the provider has not confirmed it for 24 hours. It may have been sent: check with the contact before sending again. It is never re-sent automatically",
+    "not_found": "not in the provider's records yet",
+    "lease_expired": "the sending worker stopped before the provider answered",
+    "lease_lost": "another worker took it over; nothing was sent from here",
+    "email_bounced": "the contact's email address bounced",
+    "soft_bounce": "the receiving server could not take it (temporary failure)",
+    "spam_complaint": "the contact reported it as spam; email to them is stopped",
+    "unsubscribed": "the contact unsubscribed at the provider; email to them is stopped",
+    "staff_email_unavailable": "staff email is not available in this brand's CRM yet",
     "opted_out": "the contact opted out",
     "permission_withdrawn": "the contact withdrew permission",
     "contact_archived": "the contact is archived",
@@ -111,11 +122,12 @@ EMAIL_REASONS = {
     "bounced": "the email bounced",
     "hard_bounce": "the email bounced",
 }
-EMAIL_STATUS = {"queued": "Queued", "dispatching": "Sending", "provider_accepted": "Accepted by provider", "delivered": "Delivered",
+EMAIL_STATUS = {"queued": "Queued", "dispatching": "Sending", "unconfirmed": "Not confirmed yet", "provider_accepted": "Accepted by provider", "delivered": "Delivered",
                 "test_delivered": "Recorded (test)", "failed": "Not delivered", "received": "Received"}
 EMAIL_EVENTS = {"claimed": "Looked up the last attempt", "held": "Held", "provider_accepted": "Accepted by provider",
                 "reconciled": "Found at the provider", "retry_scheduled": "Will retry", "outcome_unknown": "No answer from provider",
-                "failed": "Not sent", "delivered": "Delivered", "bounced": "Bounced"}
+                "failed": "Not sent", "delivered": "Delivered", "bounced": "Bounced", "looked_up": "Checked with the provider",
+                "review_needed": "Needs review", "complained": "Contact stopped email"}
 
 
 def email_reason(code: str | None) -> str:
@@ -131,8 +143,9 @@ def send_outcome(result: dict) -> tuple[str, str]:
         return "ok", f"Email handed to the provider from {result.get('senderAddress')}. Its delivery shows on the timeline."
     if status == "failed":
         return "err", f"Not sent: {email_reason(code)}. It shows on the timeline as not delivered."
-    if status == "dispatching":
-        return "ok", "Sent to the provider, which has not answered yet. It is checked before anything is sent again."
+    if status in ("dispatching", "unconfirmed"):
+        return "ok", ("Sent to the provider, which did not answer. It may already have gone, so it is checked with the provider "
+                      "and never sent again automatically. Its state shows on the timeline.")
     if code:
         return "ok", f"Saved and queued: {email_reason(code)}. It goes automatically when that clears."
     return "ok", "Saved and queued."

@@ -107,7 +107,8 @@ Rollout is not part of this change. In order:
 
 ## Staff email (Key Properties UK first)
 
-Needs Relaunch72 migration `0161_group_hq_staff_email`; design in Relaunch72
+Needs Relaunch72 migrations `0161_group_hq_staff_email` and
+`0162_group_hq_staff_email_confirm`; design in Relaunch72
 `docs/group-hq-staff-email.md`.
 
 - `/team/senders` shows the brand's email connection: its domain, whether it
@@ -124,6 +125,12 @@ Needs Relaunch72 migration `0161_group_hq_staff_email`; design in Relaunch72
   the reason). Attempts, the next try and a delivery history are listed.
 - Relaunch72 re-checks the workspace, sender, staff access and opt-outs before
   every hand-over, and a retried request never sends twice.
+- If Postmark did not answer, the email shows **Not confirmed yet**: it may
+  have gone, so Relaunch72 only checks with the provider and never sends it
+  again. After 24 hours unconfirmed it shows **Needs review** (check with the
+  contact before sending again).
+- A verified bounce stops email to that address in the brand: the next send
+  is refused with "This contact's email address bounced".
 
 Before live sending, KPUK's connection must be allow-listed, verified, tested
 and approved in Relaunch72, and the KPUK sender added and bound here.
