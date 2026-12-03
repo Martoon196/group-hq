@@ -34,6 +34,9 @@ def _bool(name: str, default: bool) -> bool:
 
 # Enable after the canonical PIUK workspace has a verified signed CRM scope.
 GHQ_INBOX_PIUK_CRM_ENABLED = _bool("GHQ_INBOX_PIUK_CRM_ENABLED", False)
+# Brands whose Relaunch72 workspace staff can be granted for the sales desk (docs/staff-crm.md). Each needs its scope in
+# Relaunch72's R72_GROUP_HQ_INBOX_SCOPES and migration 0160 applied there. Unknown codes are ignored.
+GHQ_STAFF_CRM_BRANDS = tuple(b.strip() for b in os.environ.get("GHQ_STAFF_CRM_BRANDS", "piuk,kp").split(",") if b.strip())
 
 
 def normalise_database_url(url: str) -> str:

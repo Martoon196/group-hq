@@ -1,0 +1,156 @@
+{% extends "app_base.html" %}
+{% set title = ((lead.contact.name if lead else "Lead") ~ " | " ~ label(brand) ~ " | Sales desk") %}
+{% block content %}
+<p><a href="/desk/{{ brand }}">← {{ label(brand) }} queue</a></p>
+{% if problem %}<div class="flash flash-err">{{ problem }}</div>{% endif %}
+{% if lead %}
+{% set c = lead.contact %}
+<div class="page-title"><span class="eyebrow">{{ label(brand) }} · lead</span><h1>{{ c.name }}</h1>
+  <p class="help">{% if c.company %}{{ c.company }} · {% endif %}{{ c.lifecycle }}{% if c.source %} · {{ c.source }}{% endif %}
+    · Owner: <strong data-owner>{% if c.owner %}{{ c.owner.name }}{% if c.owner.status == "revoked" %} (left){% endif %}{% else %}unassigned{% endif %}</strong>
+    · You are working as <strong data-actor>{{ lead.actor.name }}</strong></p>
+</div>
+
+<div class="desk-grid">
+<div class="desk-main">
+<section class="panel" aria-labelledby="timeline-h"><div class="panel-head"><h2 id="timeline-h">Timeline</h2><span class="help">Who acted, when and what happened. Newest first.</span></div>
+  {% if lead.timeline %}
+  <ol class="desk-timeline">
+  {% for item in lead.timeline %}
+    <li class="desk-event" data-event="{{ item.type }}">
+      <div class="desk-event-head"><strong>{{ activity_label.get(item.type, item.type) }}</strong>
+        · by <span data-by>{{ item.actor.name }}</span>{% if item.actor.status == "revoked" %} <span class="status status-revoked">no longer on the team</span>{% endif %}
+        · <time>{{ when(item.at) }}</time></div>
+      <div>{{ item.subject }}</div>
+      {% if item.owner %}<div class="help" data-owner-change>Owner: {{ item.owner.from.name if item.owner.from else "unassigned" }} → {{ item.owner.to.name if item.owner.to else "unassigned" }}</div>{% endif %}
+      {% if item.sender %}<div class="help" data-sender>Customer sees: {{ item.sender.label }} &lt;{{ item.sender.address }}&gt;{% if item.sender.transport == "test" %} · test transport{% endif %}</div>{% endif %}
+      {% if item.delivery %}<div class="help">Delivery: <span class="status status-{{ 'active' if item.delivery.status in ('test_delivered', 'received') else 'failed' if item.delivery.status == 'failed' else 'pending' }}">{{ item.delivery.status|replace("_", " ") }}</span>{% if item.delivery.error %} {{ item.delivery.error }}{% endif %}</div>{% endif %}
+      {% if item.details.outcome %}<div class="help">Outcome: {{ outcomes.get(item.details.outcome, item.details.outcome) }}{% if item.details.durationMinutes %} · {{ item.details.durationMinutes }} min{% endif %}</div>{% endif %}
+      {% if item.details.startsAt %}<div class="help">When: {{ when(item.details.startsAt) }}{% if item.details.location %} · {{ item.details.location }}{% endif %}</div>{% endif %}
+      {% if item.task %}<div class="help" data-task-line>Task: {{ item.task.title }}{% if item.task.dueAt %} · due {{ when(item.task.dueAt) }}{% endif %}{% if item.task.assignee %} · for {{ item.task.assignee.name }}{% endif %}{% if item.task.createdBy %} · set by <span data-task-created-by>{{ item.task.createdBy.name }}</span>{% endif %}{% if item.task.completedBy %} · completed by <span data-task-completed-by>{{ item.task.completedBy.name }}</span>{% endif %}</div>{% endif %}
+      {% if item.details.toStageId %}<div class="help">Stage: {{ stage_names.get(item.details.fromStageId, "?") }} → {{ stage_names.get(item.details.toStageId, "?") }}</div>{% endif %}
+      {% if item.body %}<p class="desk-body">{{ item.body }}</p>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  {% else %}<p class="muted">Nothing recorded yet.</p>{% endif %}
+</section>
+
+{% if inbound %}
+<section class="panel mt-2" aria-labelledby="replies-h"><h2 id="replies-h">Reply to the customer</h2>
+  <p class="help">A reply goes from the business address the customer wrote to, and to the detail they wrote from.</p>
+  {% for m in inbound[:5] %}
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/reply" class="form mt-1">
+    <p><strong>{{ when(m.at) }}</strong> to {{ m.sender.label }} &lt;{{ m.sender.address }}&gt;: {{ m.body }}</p>
+    <input type="hidden" name="message" value="{{ m.id }}"><input type="hidden" name="key" value="{{ keys.reply }}-{{ loop.index }}">
+    {% if m.channel == "email" %}<div class="field"><label for="reply-subject-{{ loop.index }}">Subject</label><input id="reply-subject-{{ loop.index }}" name="subject" maxlength="300" value="Re: {{ m.subject or '' }}"></div>{% endif %}
+    <div class="field"><label for="reply-body-{{ loop.index }}">Reply</label><textarea id="reply-body-{{ loop.index }}" name="body" required maxlength="10000"></textarea></div>
+    <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Send reply from {{ m.sender.address }}</button></div>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section class="panel mt-2" aria-labelledby="send-h"><h2 id="send-h">Send a message</h2>
+  {% if sendable %}
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/send" class="form">
+    <input type="hidden" name="key" value="{{ keys.send }}">
+    <div class="field"><label for="route">From → to</label><select id="route" name="route" required>
+      {% for r in sendable %}<option value="{{ r.point.id }}:{{ r.sender.id }}"{% if r.blocked %} disabled{% endif %}>{{ r.sender.label }} &lt;{{ r.sender.address }}&gt; → {{ r.point.value }} ({{ r.sender.channel }}){% if r.blocked %}: blocked, {{ r.blocked|replace("_", " ") }}{% endif %}</option>{% endfor %}
+    </select></div>
+    <div class="field"><label for="subject">Subject (email)</label><input id="subject" name="subject" maxlength="300"></div>
+    <div class="field"><label for="body">Message</label><textarea id="body" name="body" required maxlength="10000"></textarea></div>
+    <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Send</button></div>
+    <p class="form-note">Sent from the business sender the account owner set up; your name is recorded as the person who sent it. Opted-out details cannot be chosen.</p>
+  </form>
+  {% else %}<p class="muted">No business sender matches this lead's contact details yet. The account owner sets senders up on the Staff screen.</p>{% endif %}
+</section>
+</div>
+
+<div class="desk-side">
+<section class="panel"><h2>Contact details</h2>
+  <ul class="desk-points">{% for p in lead.points %}<li><strong>{{ p.value }}</strong> <span class="help">{{ p.kind }}{% if p.isPrimary %} · primary{% endif %}</span>
+    {% set blocks = [] %}{% for ch, why in p.blocked.items() %}{% if why and why != "channel_mismatch" %}{% set _ = blocks.append(ch ~ ": " ~ why|replace("_", " ")) %}{% endif %}{% endfor %}
+    {% if blocks %}<br><span class="status status-lapsed">{{ blocks|join(", ") }}</span>{% endif %}</li>{% else %}<li class="muted">No contact details.</li>{% endfor %}</ul>
+</section>
+
+<section class="panel mt-1"><h2>Log a call</h2>
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/call" class="form"><input type="hidden" name="key" value="{{ keys.call }}">
+    <div class="field"><label for="outcome">Outcome</label><select id="outcome" name="outcome" required>{% for k, v in outcomes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="direction">Who called</label><select id="direction" name="direction"><option value="outbound">I called them</option><option value="inbound">They called us</option></select></div>
+    <div class="field"><label for="minutes">Minutes</label><input id="minutes" name="minutes" inputmode="numeric" maxlength="3"></div>
+    <div class="field"><label for="call-notes">Notes</label><textarea id="call-notes" name="notes" maxlength="5000"></textarea></div>
+    <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Log call</button></div></form>
+</section>
+
+<section class="panel mt-1"><h2>Add a note</h2>
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/note" class="form"><input type="hidden" name="key" value="{{ keys.note }}">
+    <div class="field"><label for="note">Note</label><textarea id="note" name="body" required maxlength="5000"></textarea></div>
+    <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Add note</button></div></form>
+</section>
+
+<section class="panel mt-1"><h2>Lead owner</h2>
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/assign" class="form"><input type="hidden" name="key" value="{{ keys.assign }}">
+    <div class="field"><label for="owner">Assign to</label><select id="owner" name="owner">
+      <option value="">Nobody (shared queue)</option>
+      {% for m in lead.members %}<option value="{{ m.userId }}"{% if c.owner and c.owner.userId == m.userId %} selected{% endif %}>{{ m.name }}{% if m.userId == lead.actor.userId %} (me){% endif %}</option>{% endfor %}
+    </select></div>
+    <div class="form-actions"><button class="btn btn-sm" type="submit">Reassign</button></div></form>
+</section>
+
+{% for o in lead.opportunities %}
+<section class="panel mt-1"><h2>Deal: {{ o.name }}</h2>
+  <p>{{ o.stage }} · <span class="status status-{{ 'active' if o.status == 'won' else 'pending' if o.status == 'open' else 'ended' }}">{{ o.status }}</span>{% if o.valueMinor %} · {{ "£{:,.0f}".format(o.valueMinor / 100) }}{% endif %}</p>
+  {% if o.status == "open" %}
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/stage" class="form"><input type="hidden" name="key" value="{{ keys.stage }}-{{ loop.index }}">
+    <input type="hidden" name="opportunity" value="{{ o.id }}"><input type="hidden" name="version" value="{{ o.rowVersion }}">
+    <div class="field"><label for="stage-{{ loop.index }}">Move to</label><select id="stage-{{ loop.index }}" name="stage">
+      {% for s in lead.stages if s.pipelineId == o.pipelineId and s.id != o.stageId %}<option value="{{ s.id }}">{{ s.name }}{% if s.type in ("won", "lost") %} ({{ s.type }}){% endif %}</option>{% endfor %}
+    </select></div>
+    <div class="field"><label for="stage-note-{{ loop.index }}">Note</label><input id="stage-note-{{ loop.index }}" name="note" maxlength="2000"></div>
+    <div class="form-actions"><button class="btn btn-sm" type="submit">Move deal</button></div></form>
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="panel mt-1"><h2>Book an appointment</h2>
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/appointment" class="form"><input type="hidden" name="key" value="{{ keys.appointment }}">
+    <div class="field"><label for="starts">Date and time (UK)</label><input id="starts" name="starts" type="datetime-local" required></div>
+    <div class="field"><label for="appt-minutes">Minutes</label><input id="appt-minutes" name="minutes" value="30" inputmode="numeric" maxlength="3"></div>
+    <div class="field"><label for="location">Where</label><input id="location" name="location" required maxlength="200" placeholder="Address, phone or video link"></div>
+    <div class="field"><label for="assignee">With</label><select id="assignee" name="assignee"><option value="">Me</option>{% for m in lead.members if m.userId != lead.actor.userId %}<option value="{{ m.userId }}">{{ m.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="appt-notes">Notes</label><textarea id="appt-notes" name="notes" maxlength="2000"></textarea></div>
+    <div class="form-actions"><button class="btn btn-sm" type="submit">Book</button></div></form>
+</section>
+
+<section class="panel mt-1" aria-labelledby="tasks-h"><h2 id="tasks-h">Follow-up tasks</h2>
+  <p class="help">Internal only: nothing is sent to the customer.</p>
+  {% if lead.nextTask %}<p data-next-task>Next: <strong>{{ lead.nextTask.title }}</strong> · {{ when(lead.nextTask.dueAt) }}{% if lead.nextTask.assignee %} · {{ lead.nextTask.assignee.name }}{% endif %}</p>
+  {% else %}<p class="muted" data-next-task>No open tasks.</p>{% endif %}
+  {% if lead.tasks %}<ul class="desk-tasks">{% for t in lead.tasks %}
+    <li data-task="{{ t.id }}"><strong>{{ t.title }}</strong> · due {{ when(t.dueAt) }}
+      {% if t.assignee %} · for {{ t.assignee.name }}{% if t.assignee.status == "revoked" %} <span class="status status-revoked">left</span>{% endif %}{% endif %}
+      <br><span class="help">{% if t.createdBy %}Set by <span data-task-created-by>{{ t.createdBy.name }}</span>{% if t.createdAt %} on {{ when(t.createdAt) }}{% endif %}{% else %}Set before the desk{% endif %}</span>
+      <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/tasks/{{ t.id }}/complete" class="mt-1"><input type="hidden" name="key" value="{{ keys.done }}-{{ loop.index }}">
+        <input type="hidden" name="version" value="{{ t.rowVersion }}"><button class="btn btn-sm" type="submit">Mark done</button></form></li>
+  {% endfor %}</ul>{% endif %}
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/task" class="form"><input type="hidden" name="key" value="{{ keys.task }}">
+    <div class="field"><label for="task-title">Follow-up</label><input id="task-title" name="title" required maxlength="240" placeholder="e.g. Call back about the managed service"></div>
+    <div class="field"><label for="task-due">Due (UK)</label><input id="task-due" name="due" type="datetime-local" required></div>
+    <div class="field"><label for="task-assignee">For</label><select id="task-assignee" name="assignee"><option value="">Me</option>{% for m in lead.members if m.userId != lead.actor.userId %}<option value="{{ m.userId }}">{{ m.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="task-notes">Notes</label><textarea id="task-notes" name="notes" maxlength="2000"></textarea></div>
+    <div class="form-actions"><button class="btn btn-sm" type="submit">Add task</button></div></form>
+</section>
+
+<section class="panel mt-1"><h2>Update contact</h2>
+  <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/contact" class="form"><input type="hidden" name="key" value="{{ keys.contact }}">
+    <div class="field"><label for="name">Name</label><input id="name" name="name" maxlength="200" placeholder="{{ c.name }}"></div>
+    <div class="field"><label for="company">Company</label><input id="company" name="company" maxlength="200" placeholder="{{ c.company or '' }}"></div>
+    <div class="field"><label for="point_kind">Add a detail</label><select id="point_kind" name="point_kind"><option value="email">Email</option><option value="phone">Phone</option></select>
+      <input name="point_value" aria-label="New email or phone" maxlength="320" placeholder="name@example.com or +447700900123"></div>
+    <div class="form-actions"><button class="btn btn-sm" type="submit">Save</button></div></form>
+</section>
+</div>
+</div>
+{% endif %}
+{% endblock %}

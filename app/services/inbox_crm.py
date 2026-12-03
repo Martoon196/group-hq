@@ -91,6 +91,18 @@ def leadrelay_status(user, *, transport=None):
             "why": status["summary"]}
 
 
+def signed_post(value, *, transport=None, timeout=12):
+    """POST one JSON command to Relaunch72's signed Group HQ CRM bridge and return the raw response. The signature
+    covers the timestamp, method, path and exact body under R72_GROUP_HQ_INBOX_SECRET; callers check it is set."""
+    secret = config.R72_GROUP_HQ_INBOX_SECRET
+    body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+    stamp = str(int(time.time()))
+    signature = hmac.new(secret.encode(), f"{stamp}\nPOST\n{PATH}\n".encode() + body, hashlib.sha256).hexdigest()
+    with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False, transport=transport) as client:
+        return client.post(ORIGIN + PATH, content=body, headers={"Content-Type": "application/json",
+            "X-GHQ-Timestamp": stamp, "X-GHQ-Signature": signature})
+
+
 def command(user, brand, action, *, transport=None, request_id=None, **payload):
     if brand == "piuk" and not config.GHQ_INBOX_PIUK_CRM_ENABLED:
         raise CrmUnavailable("The Prop Invest UK CRM workspace needs connecting.")
@@ -98,13 +110,8 @@ def command(user, brand, action, *, transport=None, request_id=None, **payload):
     if not 32 <= len(secret) <= 256:
         raise CrmUnavailable("CRM connection needs setting up.")
     value = {**payload, "brand": brand, "action": action, "actorEmail": user.email, "requestId": request_id or str(uuid.uuid4())}
-    body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
-    stamp = str(int(time.time()))
-    signature = hmac.new(secret.encode(), f"{stamp}\nPOST\n{PATH}\n".encode() + body, hashlib.sha256).hexdigest()
     try:
-        with httpx.Client(timeout=12, follow_redirects=False, trust_env=False, transport=transport) as client:
-            response = client.post(ORIGIN + PATH, content=body, headers={"Content-Type": "application/json",
-                "X-GHQ-Timestamp": stamp, "X-GHQ-Signature": signature})
+        response = signed_post(value, transport=transport)
         if response.status_code != 200:
             if action.startswith("whatsappOwner") and (code := _owner_whatsapp_refusal(response)):
                 raise OwnerWhatsAppRefused(code)

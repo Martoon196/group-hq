@@ -1,0 +1,48 @@
+{% extends "app_base.html" %}
+{% set title = "Staff | Group HQ" %}
+{% block content %}
+<div class="page-title"><span class="eyebrow">Sales desk</span><h1>Staff &amp; brand access</h1>
+  <div class="actions"><a class="btn btn-sm" href="/team/senders">Business senders</a> <a class="btn btn-sm" href="/desk/activity">Team activity</a> <a class="btn btn-sm" href="/desk">Sales desk</a></div></div>
+{% if not configured %}<section class="panel"><strong>Not connected yet.</strong> Brand access is granted in Relaunch72 through the signed CRM connection, which needs setting up first.</section>{% endif %}
+{% if error %}<div class="flash flash-err">{{ error }}</div>{% endif %}
+{% if created %}
+<section class="panel" data-one-time-password>
+  <h2>{% if created.reset %}New sign-in for {{ created.name }}{% else %}{{ created.name }} can now sign in{% endif %}</h2>
+  <p>Give {{ created.name }} these details yourself, in person or by phone. This password is shown once and is not stored anywhere you can read it again.</p>
+  <p>Email: <strong>{{ created.email }}</strong><br>One-time password: <code>{{ created.password }}</code></p>
+  <p class="help">At first sign-in they set up an authenticator app and choose their own password. Then grant the brands they should work below.</p>
+</section>
+{% endif %}
+
+<section class="panel mt-2" aria-labelledby="people-h"><h2 id="people-h">Staff</h2>
+  {% if people %}
+  <div class="table-scroll"><table class="data">
+    <thead><tr><th>Person</th><th>Login</th>{% for b in brands %}<th>{{ label(b) }}</th>{% endfor %}<th></th></tr></thead>
+    <tbody>{% for p in people %}{% set u = p.user %}<tr data-staff="{{ u.email }}">
+      <td><strong>{{ u.name }}</strong><br><span class="help">{{ u.email }}</span></td>
+      <td>{% if u.is_active %}<span class="status status-active">on</span>{% if u.must_change_password %}<br><span class="help">not signed in yet</span>{% elif u.last_login %}<br><span class="help">last {{ u.last_login|uk }}</span>{% endif %}{% else %}<span class="status status-ended">off</span>{% endif %}</td>
+      {% for b in brands %}{% set a = p.access.get(b) %}<td data-brand="{{ b }}">
+        {% if a and not a.revoked_at %}<span class="status status-active">access</span>
+          <form method="post" action="/team/{{ u.id }}/revoke" class="mt-1"><input type="hidden" name="brand" value="{{ b }}"><button class="btn btn-ghost btn-sm" type="submit">Revoke</button></form>
+        {% else %}{% if a %}<span class="status status-revoked">revoked {{ a.revoked_at|uk("%d %b %Y") }}</span>{% endif %}
+          {% if u.is_active %}<form method="post" action="/team/{{ u.id }}/grant" class="mt-1"><input type="hidden" name="brand" value="{{ b }}"><button class="btn btn-sm" type="submit">Grant</button></form>{% endif %}
+        {% endif %}</td>{% endfor %}
+      <td>{% if u.is_active %}
+        <form method="post" action="/team/{{ u.id }}/reset"><button class="btn btn-ghost btn-sm" type="submit">New password</button></form>
+        <form method="post" action="/team/{{ u.id }}/disable" class="mt-1"><button class="btn btn-ghost btn-sm" type="submit">Has left: switch off</button></form>
+        {% else %}<form method="post" action="/team/{{ u.id }}/enable"><button class="btn btn-ghost btn-sm" type="submit">Switch back on</button></form>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="help">Access is checked by Relaunch72 on every lead read and write. Revoking stops new work at once; everything the person did stays on each lead under their name.</p>
+  {% else %}<p class="muted">No staff yet.</p>{% endif %}
+</section>
+
+<section class="panel mt-2" aria-labelledby="add-h"><h2 id="add-h">Add a staff member</h2>
+  <form method="post" action="/team" class="form form-narrow">
+    <div class="field"><label for="name">Name</label><input id="name" name="name" required maxlength="120" placeholder="As the team and timeline should show it"></div>
+    <div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" required maxlength="254"></div>
+    <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Create login</button></div>
+    <p class="form-note">Staff can work the sales desk for the brands you grant, and nothing else in Group HQ.</p>
+  </form>
+</section>
+{% endblock %}

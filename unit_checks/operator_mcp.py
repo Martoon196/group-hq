@@ -21,7 +21,7 @@ from app.services import operator_tools as tools  # noqa: E402
 
 STATIC = "static-operator-token-synthetic-0123456789abcdef"
 SECRET = "operator-oauth-secret-synthetic-0123456789abcdef"
-FOUNDER = SimpleNamespace(id=1, email="founder@example.test", is_active=True, must_change_password=False)
+FOUNDER = SimpleNamespace(id=1, email="founder@example.test", is_active=True, must_change_password=False, is_admin=True)
 LEADS = [SimpleNamespace(id=7, brand="pp", source_system="relaunch72", display_name="Test Lead", source="form", lifecycle="lead", stage="New",
                          external_id="59e2f6cf-c35e-4a23-991f-012d29fbecba", next_task_at=None, last_activity_at=None,
                          opportunity_status="open", value_minor=250000, synced_at=datetime(2026, 11, 9, 10, 0))]

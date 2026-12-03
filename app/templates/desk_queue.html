@@ -1,0 +1,32 @@
+{% extends "app_base.html" %}
+{% set title = label(brand) ~ " queue | Sales desk | Group HQ" %}
+{% block content %}
+<p><a href="/desk">← Sales desk</a></p>
+<div class="page-title"><span class="eyebrow">{{ label(brand) }} · sales desk</span><h1>{{ views[view] }}</h1>
+  <div class="actions">{% for key, name in views.items() %}<a class="btn btn-sm{% if key == view %} btn-primary{% endif %}" href="/desk/{{ brand }}?view={{ key }}">{{ name }}</a> {% endfor %}</div>
+</div>
+{% if problem %}<div class="flash flash-err">{{ problem }}</div>{% endif %}
+{% if page %}
+<section class="panel">
+  {% if page.leads %}
+  <div class="table-scroll"><table class="data">
+    <thead><tr><th>Lead</th><th>Owner</th><th>Deal</th><th>Next task</th><th>Last activity</th><th>Source</th></tr></thead>
+    <tbody>
+    {% for lead in page.leads %}
+    <tr>
+      <td><a href="/desk/{{ brand }}/leads/{{ lead.id }}"><strong>{{ lead.name }}</strong></a><br><span class="help">{{ lead.lifecycle }}</span></td>
+      <td>{% if lead.owner %}{{ lead.owner.name }}{% if lead.owner.status == "revoked" %} <span class="status status-revoked">left</span>{% endif %}{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
+      <td>{% if lead.opportunity %}{{ lead.opportunity.stage }} <span class="status status-{{ 'active' if lead.opportunity.status == 'won' else 'pending' if lead.opportunity.status == 'open' else 'ended' }}">{{ lead.opportunity.status }}</span>{% else %}<span class="muted">None</span>{% endif %}</td>
+      <td data-next-task>{% if lead.nextTask %}{{ lead.nextTask.title }}<br><span class="help">{{ when(lead.nextTask.dueAt) }}{% if lead.nextTask.assignee %} · {{ lead.nextTask.assignee.name }}{% if lead.nextTask.assignee.status == "revoked" %} (left){% endif %}{% endif %}</span>{% elif lead.nextTaskAt %}{{ when(lead.nextTaskAt) }}{% else %}<span class="muted">None</span>{% endif %}</td>
+      <td>{{ when(lead.lastActivityAt) }}</td>
+      <td>{{ lead.source or "" }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted">No leads here.</p>{% endif %}
+  <p class="mt-1">{% if offset %}<a class="btn btn-ghost btn-sm" href="/desk/{{ brand }}?view={{ view }}&offset={{ [offset - 50, 0]|max }}">← Newer</a>{% endif %}
+  {% if page.nextOffset %}<a class="btn btn-ghost btn-sm" href="/desk/{{ brand }}?view={{ view }}&offset={{ page.nextOffset }}">Older →</a>{% endif %}</p>
+</section>
+{% endif %}
+{% endblock %}

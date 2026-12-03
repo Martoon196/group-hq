@@ -324,3 +324,17 @@ table.data td.detail { max-width: 46ch; word-break: break-word; }
 .wa-good { border-color: var(--green); }
 .wa-bad { border-color: #9B1C4B; }
 @media (max-width: 620px) { .wa-main { width: 100%; justify-self: stretch; } }
+
+/* Sales desk (named staff CRM access) */
+.desk-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1.4rem; }
+@media (max-width: 1000px) { .desk-grid { grid-template-columns: 1fr; } }
+.desk-timeline { list-style: none; margin: 0; padding: 0; }
+.desk-event { border-left: 3px solid var(--line); padding: .5rem 0 .7rem .9rem; margin-bottom: .4rem; }
+.desk-event-head { font-size: .92rem; }
+.desk-tasks { list-style: none; margin: 0 0 1rem; padding: 0; }
+.desk-tasks li { border-left: 3px solid var(--line); padding: .4rem 0 .6rem .8rem; margin-bottom: .4rem; }
+.desk-body { white-space: pre-wrap; margin: .3rem 0 0; }
+.desk-points { list-style: none; margin: 0; padding: 0; }
+.desk-points li { margin-bottom: .5rem; }
+.desk-totals td, .desk-totals th { text-align: right; }
+.desk-totals td:first-child, .desk-totals th:first-child { text-align: left; }

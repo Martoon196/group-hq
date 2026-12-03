@@ -257,11 +257,25 @@ def safe_next(target: str | None, default: str = "/") -> str:
 PASSWORD_PAGE = "/password"
 
 
-def require_admin(request: Request, user: User | None = Depends(current_user)) -> User:
+DESK_PAGE = "/desk"
+
+
+def require_user(request: Request, user: User | None = Depends(current_user)) -> User:
+    """Any signed-in, active login, admin or staff. Only the sales desk and the password page use this."""
     if user is None:
         raise _redirect(f"/login?next={request.url.path}")
     if user.must_change_password and not request.url.path.startswith(PASSWORD_PAGE):
         raise _redirect(f"{PASSWORD_PAGE}?first=1")
+    return user
+
+
+def require_admin(request: Request, user: User = Depends(require_user)) -> User:
+    """The founder's screens. A staff login asking for one is sent to the sales desk (a page) or refused (anything
+    else), so every existing screen stays admin-only without changing it."""
+    if not user.is_admin:
+        if request.method in ("GET", "HEAD") and not request.url.path.startswith("/api/"):
+            raise _redirect(DESK_PAGE)
+        raise HTTPException(status_code=403, detail="This needs the account owner.")
     return user
 
 

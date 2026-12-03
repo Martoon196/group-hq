@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import (THROTTLED_MESSAGE, _DUMMY_HASH, check_origin, clear_pending, clear_session, current_user,
                     find_user_by_email, hash_password, login_allowed, password_needs_rehash, password_problem,
-                    pending_secret, provisioning_uri, qr_svg, read_pending, record_failure, require_admin, safe_next,
+                    pending_secret, provisioning_uri, qr_svg, read_pending, record_failure, require_admin, require_user, safe_next,
                     set_pending, set_session, touch_login, verify_password, verify_totp)
 from .. import config
 from ..db import get_db
@@ -118,7 +118,7 @@ def logout():
 
 # ---- password change ---------------------------------------------------------------
 @router.get("/password", response_class=HTMLResponse)
-def password_form(request: Request, first: str = "", user: User = Depends(require_admin)):
+def password_form(request: Request, first: str = "", user: User = Depends(require_user)):
     return render(request, "password.html", {"user": user, "section": "password", "first": bool(first) and user.must_change_password,
                                              "error": "", "min_len": config.MIN_PASSWORD_LENGTH})
 
@@ -126,7 +126,7 @@ def password_form(request: Request, first: str = "", user: User = Depends(requir
 @router.post("/password", response_class=HTMLResponse)
 def password_change(request: Request, current_password: str = Form(""), new_password: str = Form(""),
                     confirm_password: str = Form(""), db: Session = Depends(get_db),
-                    user: User = Depends(require_admin)):
+                    user: User = Depends(require_user)):
     ctx = {"user": user, "section": "password", "first": user.must_change_password, "min_len": config.MIN_PASSWORD_LENGTH}
     if not verify_password(current_password, user.password_hash):
         return render(request, "password.html", {**ctx, "error": "Your current password was not recognised."}, 401)
@@ -138,7 +138,7 @@ def password_change(request: Request, current_password: str = Form(""), new_pass
     db.add(user)
     audit(db, user, "password.change", f"user:{user.id}")
     db.commit()
-    resp = go("/", ok="Password changed. Other devices have been signed out.")
+    resp = go("/" if user.is_admin else "/desk", ok="Password changed. Other devices have been signed out.")
     set_session(resp, user)       # the old cookie died with the old hash; keep this browser signed in
     return resp
 

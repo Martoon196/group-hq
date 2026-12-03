@@ -2,7 +2,7 @@ name: Group HQ tests
 
 on:
   push:
-    branches: [codex/ghq-webinars-release-20261110, codex/ghq-wa-pairing-20261106, codex/ghq-unified-inbox-20261106, codex/ghq-personal-inbox-release-20261106]
+    branches: [codex/ghq-webinars-release-20261110, codex/ghq-wa-pairing-20261106, codex/ghq-unified-inbox-20261106, codex/ghq-personal-inbox-release-20261106, claude/kpuk-staff-email]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -48,7 +48,7 @@ jobs:
         run: |
           alembic upgrade 0008_mentee_earnings
           alembic upgrade head
-          python -c "from app import migrate; assert migrate.current_revision() == migrate.head_revision() == '0017_operator_oauth'"
+          python -c "from app import migrate; assert migrate.current_revision() == migrate.head_revision() == '0018_staff_crm'"
       - name: Check inbox transports without provider calls
         run: python -m unittest discover -s unit_checks -p inbox_providers.py -v
       - name: Check inbox automation and LinkedIn comment transports

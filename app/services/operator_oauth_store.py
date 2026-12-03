@@ -39,7 +39,7 @@ class Tokens:
 
 def _active_user(db: Session, user_id: int) -> User | None:
     user = db.get(User, user_id)
-    return user if user is not None and user.is_active else None
+    return user if user is not None and user.is_active and user.is_admin else None   # staff never act through the operator API
 
 
 def _prune(db: Session, now: datetime) -> None:

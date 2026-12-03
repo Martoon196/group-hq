@@ -364,12 +364,19 @@ class KeywordSuppression(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+USER_ROLES = ("admin", "staff")
+
+
 class User(TimestampMixin, Base):
-    """An admin login. Every user is an administrator; there is no other role yet."""
+    """A login. role "admin" is the founder's full access (every login before 0018); role "staff" reaches only the
+    sales desk (/desk) for the brands granted in StaffBrandAccess, and its own password page."""
     __tablename__ = "users"
-    __table_args__ = (Index("ux_users_email_ci", text("lower(email)"), unique=True),)
+    __table_args__ = (Index("ux_users_email_ci", text("lower(email)"), unique=True),
+                      _one_of("role", USER_ROLES, "ck_users_role"))
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     email: Mapped[str] = mapped_column(String(254), nullable=False)
+    role: Mapped[str] = mapped_column(String(10), default="admin", server_default="admin", nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(300), nullable=False)
     totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)     # set only after a valid first code
     totp_last_used: Mapped[int | None] = mapped_column(Integer, nullable=True)     # last accepted 30-second counter
@@ -378,6 +385,30 @@ class User(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_login: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
+
+    @property
+    def name(self) -> str:
+        return self.display_name or self.email
+
+
+class StaffBrandAccess(Base):
+    """Which brands a staff login may work, as granted in Relaunch72 (a "sales" workspace membership). A mirror for the
+    screens: Relaunch72 checks the person's active membership itself on every CRM read and write. Revocation keeps the
+    row with revoked_at set."""
+    __tablename__ = "staff_brand_access"
+    __table_args__ = (UniqueConstraint("user_id", "brand", name="uq_staff_brand_access"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    brand: Mapped[str] = mapped_column(String(12), nullable=False)
+    rl72_user_id: Mapped[str | None] = mapped_column(String(36))
+    granted_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    revoked_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class LoginAttempt(Base):
