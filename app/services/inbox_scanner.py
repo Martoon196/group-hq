@@ -90,6 +90,9 @@ def scan_cycle(db, user, budget=16):
             elif account.provider == "r72_whatsapp":
                 from .inbox_r72_whatsapp import WhatsAppReader
                 messages, _ = WhatsAppReader(account, user.email).messages(thread_id, t["participant_id"])
+            elif account.provider == "r72_email":
+                from .inbox_r72_email import EmailRepliesReader
+                messages, _ = EmailRepliesReader(account, user.email).messages(thread_id, t["participant_id"])
             else:
                 messages, _ = client(account).messages(thread_id)
         except InboxError:

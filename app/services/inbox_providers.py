@@ -22,7 +22,7 @@ import httpx
 BRANDS = {"mhp": "Martin Howard Property", "pp": "Property Predator", "kp": "Key Properties UK", "piuk": "Prop Invest UK",
           "hnh": "Hello New Home", "ordris": "Ordris", "group": "Group"}
 CHANNELS = {"facebook": "Facebook", "instagram": "Instagram", "linkedin": "LinkedIn",
-            "twitter": "X", "tiktok": "TikTok", "youtube": "YouTube", "whatsapp": "WhatsApp"}
+            "twitter": "X", "tiktok": "TikTok", "youtube": "YouTube", "whatsapp": "WhatsApp", "email": "Email"}
 MAX_BYTES = 1_048_576
 
 
@@ -86,7 +86,7 @@ class Account:
 
     @property
     def configured(self):
-        return bool(self.token) and (self.provider in ("zernio", "local", "r72_whatsapp") or bool(self.origin and self.user_id and self.rooms))
+        return bool(self.token) and (self.provider in ("zernio", "local", "r72_whatsapp", "r72_email") or bool(self.origin and self.user_id and self.rooms))
 
     @property
     def binding(self):

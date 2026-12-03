@@ -23,8 +23,18 @@
         · <time>{{ when(item.at) }}</time></div>
       <div>{{ item.subject }}</div>
       {% if item.owner %}<div class="help" data-owner-change>Owner: {{ item.owner.from.name if item.owner.from else "unassigned" }} → {{ item.owner.to.name if item.owner.to else "unassigned" }}</div>{% endif %}
-      {% if item.sender %}<div class="help" data-sender>Customer sees: {{ item.sender.label }} &lt;{{ item.sender.address }}&gt;{% if item.sender.transport == "test" %} · test transport{% endif %}</div>{% endif %}
-      {% if item.delivery %}<div class="help">Delivery: <span class="status status-{{ 'active' if item.delivery.status in ('test_delivered', 'received') else 'failed' if item.delivery.status == 'failed' else 'pending' }}">{{ item.delivery.status|replace("_", " ") }}</span>{% if item.delivery.error %} {{ item.delivery.error }}{% endif %}</div>{% endif %}
+      {% if item.replyTo %}<div class="help" data-reply-to>In reply to “{{ item.replyTo.subject or "(no subject)" }}”{% if item.replyTo.sentBy %} sent by <span data-reply-to-by>{{ item.replyTo.sentBy.name }}</span>{% endif %}{% if item.replyTo.at %} · {{ when(item.replyTo.at) }}{% endif %}</div>{% endif %}
+      {% if item.sender %}<div class="help" data-sender>Customer sees: {{ item.sender.label }} &lt;{{ item.sender.address }}&gt;{% if item.sender.transport == "test" %} · test transport{% elif item.sender.transport == "postmark_connection" %} · brand email{% endif %}</div>{% endif %}
+      {% if item.delivery %}{% set d = item.delivery %}<div class="help" data-delivery="{{ d.status }}">Delivery: <span class="status status-{{ 'active' if d.status in ('test_delivered', 'received', 'delivered', 'provider_accepted') else 'failed' if d.status == 'failed' else 'pending' }}">{{ email_status.get(d.status, d.status|replace("_", " ")) }}</span>
+        {%- if d.status == "failed" and d.failureCode %}: {{ reason(d.failureCode) }}{% elif d.status == "failed" and d.error %}: {{ d.error }}{% endif %}
+        {%- if d.status in ("queued", "unconfirmed") and d.holdReason == "needs_review" and d.review %} · <strong class="status status-pending" data-reviewed>Review closed: {{ d.review.outcome|capitalize }}</strong>. Postmark has still not confirmed it; it is never re-sent automatically
+        {%- elif d.status in ("queued", "unconfirmed") and d.holdReason == "needs_review" %} · <strong class="status status-failed" data-review>Needs review</strong>: {{ reason(d.holdReason) }}
+        {%- elif d.status in ("queued", "unconfirmed") and d.holdReason %} · waiting: {{ reason(d.holdReason) }}{% endif %}
+        {%- if d.status in ("queued", "unconfirmed") and d.nextAttemptAt %} · {{ "next check with the provider" if d.status == "unconfirmed" else "next try" }} {{ when(d.nextAttemptAt) }}{% endif %}
+        {%- if d.attempts and d.attempts > 1 %} · {{ d.attempts }} attempts{% endif %}</div>
+        {% if d.review %}<div class="help" data-review-record>Reviewed by <span data-review-by>{{ d.review.closedBy.name if d.review.closedBy else "Unknown" }}</span> · {{ when(d.review.closedAt) }} · outcome {{ d.review.outcome|capitalize }}: {{ d.review.reason }}</div>{% endif %}
+        {% if d.events %}<details class="help" data-delivery-history><summary>Delivery history</summary><ul>{% for e in d.events %}<li data-delivery-event="{{ e.kind }}">{{ when(e.at) }} · {{ email_events.get(e.kind, e.kind) }}{% if e.attempt %} (attempt {{ e.attempt }}){% endif %}{% if e.code and e.code != "reconcile" %}: {{ reason(e.code) }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+      {% endif %}
       {% if item.details.outcome %}<div class="help">Outcome: {{ outcomes.get(item.details.outcome, item.details.outcome) }}{% if item.details.durationMinutes %} · {{ item.details.durationMinutes }} min{% endif %}</div>{% endif %}
       {% if item.details.startsAt %}<div class="help">When: {{ when(item.details.startsAt) }}{% if item.details.location %} · {{ item.details.location }}{% endif %}</div>{% endif %}
       {% if item.task %}<div class="help" data-task-line>Task: {{ item.task.title }}{% if item.task.dueAt %} · due {{ when(item.task.dueAt) }}{% endif %}{% if item.task.assignee %} · for {{ item.task.assignee.name }}{% endif %}{% if item.task.createdBy %} · set by <span data-task-created-by>{{ item.task.createdBy.name }}</span>{% endif %}{% if item.task.completedBy %} · completed by <span data-task-completed-by>{{ item.task.completedBy.name }}</span>{% endif %}</div>{% endif %}
@@ -43,7 +53,7 @@
   <form method="post" action="/desk/{{ brand }}/leads/{{ c.id }}/reply" class="form mt-1">
     <p><strong>{{ when(m.at) }}</strong> to {{ m.sender.label }} &lt;{{ m.sender.address }}&gt;: {{ m.body }}</p>
     <input type="hidden" name="message" value="{{ m.id }}"><input type="hidden" name="key" value="{{ keys.reply }}-{{ loop.index }}">
-    {% if m.channel == "email" %}<div class="field"><label for="reply-subject-{{ loop.index }}">Subject</label><input id="reply-subject-{{ loop.index }}" name="subject" maxlength="300" value="Re: {{ m.subject or '' }}"></div>{% endif %}
+    {% if m.channel == "email" %}<div class="field"><label for="reply-subject-{{ loop.index }}">Subject</label><input id="reply-subject-{{ loop.index }}" name="subject" maxlength="300" value="{{ m.subject if (m.subject or '').lower().startswith('re:') else 'Re: ' ~ (m.subject or '') }}"></div>{% endif %}
     <div class="field"><label for="reply-body-{{ loop.index }}">Reply</label><textarea id="reply-body-{{ loop.index }}" name="body" required maxlength="10000"></textarea></div>
     <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Send reply from {{ m.sender.address }}</button></div>
   </form>

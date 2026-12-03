@@ -85,7 +85,7 @@ def _chat(account, thread_id) -> str | None:
     conversations only (their intake refuses groups); the other channels do not say."""
     if isinstance(thread_id, str) and thread_id.endswith("@g.us"):
         return "group"
-    return "direct" if account.provider in ("local", "r72_whatsapp") else None
+    return "direct" if account.provider in ("local", "r72_whatsapp", "r72_email") else None
 
 
 def _account_row(db: Session, account) -> dict:

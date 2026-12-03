@@ -31,7 +31,7 @@ def channel_brand(account_key: str = Form(...), brand: str = Form(...), db: Sess
     from ..models import AppSetting, utcnow
     from ..services.audit import audit
     account = next((a for a in service.accounts(db) if a.key == account_key and not a.owner_email), None)
-    if account is None or account.provider == "r72_whatsapp" or brand not in service.BRANDS:
+    if account is None or account.provider in ("r72_whatsapp", "r72_email") or brand not in service.BRANDS:
         raise HTTPException(400, "Choose a business account and valid brand.")
     key = service.account_brand_key(account)
     db.execute(insert(AppSetting).values(key=key, value={"brand": brand}, updated_by=user.email, updated_at=utcnow())
@@ -44,7 +44,7 @@ def channel_brand(account_key: str = Form(...), brand: str = Form(...), db: Sess
 def thread_context(db, user, value, cursor=None):
     from ..services.inbox_archive import digest
     account, bound = service.resolve(value, user.id, user.email, db)
-    messages, next_cursor, error = [], None, None
+    messages, next_cursor, error, email_reply = [], None, None, None
     try:
         if account.provider == "local":
             cached = service.local_thread(db, account, bound["thread"], user.id)
@@ -54,6 +54,10 @@ def thread_context(db, user, value, cursor=None):
         elif account.provider == "r72_whatsapp":
             from ..services.inbox_r72_whatsapp import WhatsAppReader
             messages, next_cursor = WhatsAppReader(account, user.email).messages(bound["thread"], bound["participant"], cursor)
+        elif account.provider == "r72_email":
+            from ..services.inbox_r72_email import EmailRepliesReader, message
+            email_reply = EmailRepliesReader(account, user.email).reply(bound["thread"], bound["participant"])
+            messages, next_cursor = [message(email_reply)], None
         else:
             messages, next_cursor = client(account).messages(bound["thread"], cursor)
     except InboxError as exc:
@@ -69,7 +73,7 @@ def thread_context(db, user, value, cursor=None):
             "messages": messages, "next_cursor": next_cursor, "thread_error": error,
             "canonical_contact": messages[0].get("contact_id") if account.provider == "r72_whatsapp" and messages else None,
             "whatsapp_window_open": bool(messages and messages[0].get("can_reply")),
-            "history_key": digest(bound["thread"]),
+            "history_key": digest(bound["thread"]), "email_reply": email_reply,
             "message_window_limited": account.provider == "local" and cached.has_more,
             "property_deals": acquisitions.deals_for(db, account, bound["thread"]),
             "open_property_deals": acquisitions.open_deals(db),

@@ -83,8 +83,11 @@ Contact permission stays with Relaunch72:
    - They then land on the sales desk.
 4. **Business senders: add each brand's email or number.**
    - Staff send only from these.
-   - This release supports the **test transport only**. Messages are recorded
-     in Relaunch72, not delivered.
+   - A new sender starts on the **test transport**: messages are recorded in
+     Relaunch72, not delivered.
+   - An email sender can be switched to **"Send through brand email"**
+     (owner only). It then sends through the brand's own approved email
+     connection in Relaunch72 (see "Staff email" below).
 5. **When someone leaves: "Has left: switch off".**
    - Every brand is revoked in Relaunch72, then the login is switched off.
 
@@ -116,3 +119,70 @@ Rollout is not part of this change. In order:
    - the second brand gives 403;
    - revocation blocks new work and keeps the history.
 5. Invite real staff only after that.
+
+## Staff email (Key Properties UK first)
+
+Needs Relaunch72 migrations `0161_group_hq_staff_email` and
+`0162_group_hq_staff_email_confirm`; design in Relaunch72
+`docs/group-hq-staff-email.md`.
+
+- `/team/senders` shows the brand's email connection: its domain, whether it
+  would send now (or why it is held), the Relaunch72 mode
+  (`GHQ_STAFF_EMAIL`: off, stub or live) and whether the brand is enabled
+  there.
+- The owner binds an email sender with "Send through brand email"
+  (`senderBind`, audited as `staff.sender.transport`). A sender whose address
+  is not on the connection's domain is flagged; its messages are held, never
+  sent.
+- On the lead page each email shows the member of staff who sent it, the
+  business sender ("brand email"), and its state: queued (with the hold
+  reason), sending, accepted by provider, delivered or not delivered (with
+  the reason). Attempts, the next try and a delivery history are listed.
+- Relaunch72 re-checks the workspace, sender, staff access and opt-outs before
+  every hand-over, and a retried request never sends twice.
+- If Postmark did not answer, the email shows **Not confirmed yet**: it may
+  have gone, so Relaunch72 only checks with the provider and never sends it
+  again. After 24 hours unconfirmed it shows **Needs review** (check with the
+  contact before sending again).
+- **Email reviews** (`/team/email/reviews`, owner only; Relaunch72 0163). Each
+  email held as Needs review shows who sent it, the business sender, the
+  contact, when it was handed to Postmark, and what Postmark has confirmed
+  (nothing yet, with how many checks and the next one; accepted; delivered;
+  bounced; complaint; not delivered). The owner closes a review as
+  **Unconfirmed** with a required note. Relaunch72 records the owner's name,
+  the time, the note and the outcome on the lead timeline ("Email review
+  closed") and Group HQ writes `staff.email_review.close` to its audit log.
+  Closing never re-sends the email and never marks it delivered: Postmark is
+  still checked, and a late acceptance, delivery or bounce shows under Closed
+  reviews and on the lead beside the review. A form submitted twice applies
+  once ("Already done"); an email Postmark answered for in the meantime is
+  refused with nothing recorded. Staff cannot open the screen. Needs 0163 in
+  Relaunch72; without it the screen says reviews are not available yet.
+- **Customer replies** (Relaunch72 0164). Each staff email goes out with its
+  own Message-ID, and Postmark's inbound webhook posts replies to the brand's
+  own authenticated connection address. Relaunch72 attaches a reply to a lead
+  only when it names one of that brand's staff emails, is addressed to that
+  email's business sender and comes from the address the email went to. The
+  lead timeline then shows "Email reply received" with the email it answers
+  ("In reply to … sent by …"). Staff answer it from the lead, from the same
+  business sender. A retried or repeated delivery adds nothing.
+- **Email replies to check** (Inbox account `kp-email-replies`, owner only,
+  read-only). Every KPUK reply Relaunch72 could not attach with confidence
+  appears here, one conversation per reply, with the reason: it names no email
+  we sent, it names an email that is not ours, it came from another address,
+  it was not sent to our sender, or it names emails to more than one contact.
+  Where it names one of our emails, that email, who sent it and its lead are
+  shown. These replies cannot be answered or linked to a CRM contact from the
+  Inbox. Relaunch72 alone attaches replies, never by name or subject. A reply
+  that reaches another brand's connection stays with that brand. The account
+  is offered when the bridge secret is set and `kp` is in
+  `GHQ_STAFF_CRM_BRANDS`. Without 0164 in Relaunch72 it shows "Connection needs
+  setting up".
+- A verified bounce stops email to that address in the brand: the next send
+  is refused with "This contact's email address bounced".
+- Relaunch72's "Connect email" now also makes and verifies the Postmark
+  `outbound` webhook (Bounce and SpamComplaint) that carries these bounces;
+  "Repair bounce reporting" never adds a second one.
+
+Before live sending, KPUK's connection must be allow-listed, verified, tested
+and approved in Relaunch72, and the KPUK sender added and bound here.

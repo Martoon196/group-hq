@@ -1,0 +1,60 @@
+{% extends "app_base.html" %}
+{% set title = "Email reviews | Group HQ" %}
+{% macro evidence(p) -%}
+  {%- set c = (p or {}).get("confirmed") or "none" -%}
+  <span data-confirmed="{{ c }}" class="status status-{{ 'active' if c in ('delivered', 'accepted') else 'failed' if c in ('bounced', 'failed', 'complained') else 'pending' }}">{{ confirmed.get(c, c) }}</span>
+  {%- if p and p.at %} · {{ when(p.at) }}{% endif %}
+  {%- if p and p.code and c in ("bounced", "failed") %}: {{ reason(p.code) }}{% endif %}
+  <br><span class="help" data-lookups>Checked with Postmark {{ (p or {}).get("lookups") or 0 }} time{{ "" if ((p or {}).get("lookups") or 0) == 1 else "s" }}
+  {%- if p and p.lastLookedAt %} · last {{ when(p.lastLookedAt) }}{% endif %}
+  {%- if c == "none" %}{% if p and p.nextLookupAt %} · next check {{ when(p.nextLookupAt) }}{% else %} · no more automatic checks{% endif %}{% endif %}</span>
+{%- endmacro %}
+{% macro history(events) -%}
+  {% if events %}<details class="help" data-delivery-history><summary>Delivery history</summary><ul>{% for e in events %}<li data-delivery-event="{{ e.kind }}">{{ when(e.at) }} · {{ email_events.get(e.kind, e.kind) }}{% if e.attempt %} (attempt {{ e.attempt }}){% endif %}{% if e.code and e.code != "reconcile" %}: {{ reason(e.code) }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+{%- endmacro %}
+{% block content %}
+<p><a href="/team">← Staff</a> · <a href="/team/senders?brand={{ brand }}">Business senders</a></p>
+<div class="page-title"><span class="eyebrow">Sales desk</span><h1>Email reviews</h1>
+  <div class="actions">{% for b in brands %}<a class="btn btn-sm{% if b == brand %} btn-primary{% endif %}" href="/team/email/reviews?brand={{ b }}">{{ label(b) }}</a> {% endfor %}</div></div>
+<section class="panel"><p>These {{ label(brand) }} staff emails were handed to Postmark, but Postmark has not confirmed them for 24 hours. They may have reached the contact. They are <strong>never sent again automatically</strong> and are never shown as delivered without Postmark's record.</p>
+  <p class="help">Check with the contact, then close the review as <strong>Unconfirmed</strong> with a note of what you found. Closing records your name, the time and your note on the lead's timeline. It does not send, re-send or change the email: Postmark is still checked on its schedule, and a late delivery or bounce still shows here and on the lead.</p></section>
+{% if problem %}<div class="flash flash-err">{{ problem }}</div>{% endif %}
+<section class="panel mt-2" data-reviews-open><h2>Needs review ({{ reviews.open|length }})</h2>
+  {% if reviews.open %}
+  <div class="table-scroll"><table class="data">
+    <thead><tr><th>Email</th><th>Sent by</th><th>Attempted</th><th>What Postmark has confirmed</th><th>Close the review</th></tr></thead>
+    <tbody>{% for r in reviews.open %}<tr data-review-open="{{ r.messageId }}">
+      <td><strong>{{ r.subject or "(no subject)" }}</strong><br>
+        <span class="help">To {% if r.contact %}<a href="/desk/{{ brand }}/leads/{{ r.contact.id }}">{{ r.contact.name }}</a> {% endif %}&lt;{{ r.to }}&gt;</span><br>
+        <span class="help" data-sender>From {{ r.sender.label }} &lt;{{ r.sender.address }}&gt;</span><br>
+        <span class="status status-pending">{{ email_status.get(r.status, r.status) }}</span> <strong class="status status-failed">Needs review</strong>
+        {{ history(r.events) }}</td>
+      <td data-sent-by>{{ r.sentBy.name if r.sentBy else "Unknown" }}{% if r.sentBy and r.sentBy.status == "revoked" %} <span class="status status-revoked">no longer on the team</span>{% endif %}<br><span class="help">queued {{ when(r.queuedAt) }}</span></td>
+      <td data-attempted>{{ when(r.attemptedAt) or "Not recorded" }}{% if r.attempts and r.attempts > 1 %}<br><span class="help">{{ r.attempts }} attempts</span>{% endif %}</td>
+      <td data-provider>{{ evidence(r.provider) }}</td>
+      <td><form method="post" action="/team/email/reviews/{{ r.messageId }}/close" class="form"><input type="hidden" name="brand" value="{{ brand }}">
+        <input type="hidden" name="key" value="{{ keys[r.messageId] }}">
+        <div class="field"><label for="outcome-{{ r.messageId }}">Outcome</label><select id="outcome-{{ r.messageId }}" name="outcome">{% for value, text in outcomes.items() %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="reason-{{ r.messageId }}">Note (required)</label><textarea id="reason-{{ r.messageId }}" name="reason" required maxlength="2000" rows="3" placeholder="What the contact said, or what you checked"></textarea></div>
+        <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Close as Unconfirmed</button></div></form></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">No {{ label(brand) }} emails need review.</p>{% endif %}
+</section>
+<section class="panel mt-2" data-reviews-closed><h2>Closed reviews</h2>
+  {% if reviews.closed %}
+  <div class="table-scroll"><table class="data">
+    <thead><tr><th>Email</th><th>Sent by</th><th>Attempted</th><th>Review</th><th>What Postmark has confirmed now</th></tr></thead>
+    <tbody>{% for r in reviews.closed %}<tr data-review-closed="{{ r.messageId }}">
+      <td><strong>{{ r.subject or "(no subject)" }}</strong><br>
+        <span class="help">To {% if r.contact %}<a href="/desk/{{ brand }}/leads/{{ r.contact.id }}">{{ r.contact.name }}</a> {% endif %}&lt;{{ r.to }}&gt;</span><br>
+        <span class="help">From {{ r.sender.label }} &lt;{{ r.sender.address }}&gt;</span> {{ history(r.events) }}</td>
+      <td>{{ r.sentBy.name if r.sentBy else "Unknown" }}</td>
+      <td>{{ when(r.attemptedAt) or "Not recorded" }}</td>
+      <td data-review-record><strong>{{ outcomes.get(r.review.outcome, r.review.outcome) }}</strong> · closed by <span data-closed-by>{{ r.review.closedBy.name if r.review.closedBy else "Unknown" }}</span> · {{ when(r.review.closedAt) }}
+        <p class="desk-body" data-review-reason>{{ r.review.reason }}</p></td>
+      <td data-provider>{{ evidence(r.provider) }}
+        {% if r.provider and r.provider.confirmed not in (None, "none") %}<br><span class="help" data-late-evidence>Postmark answered after the review was closed. The review stays on record beside it.</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">No closed reviews yet.</p>{% endif %}
+</section>
+{% endblock %}
