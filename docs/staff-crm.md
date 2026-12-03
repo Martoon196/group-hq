@@ -131,6 +131,9 @@ Needs Relaunch72 migrations `0161_group_hq_staff_email` and
   contact before sending again).
 - A verified bounce stops email to that address in the brand: the next send
   is refused with "This contact's email address bounced".
+- Relaunch72's "Connect email" now also makes and verifies the Postmark
+  `outbound` webhook (Bounce and SpamComplaint) that carries these bounces;
+  "Repair bounce reporting" never adds a second one.
 
 Before live sending, KPUK's connection must be allow-listed, verified, tested
 and approved in Relaunch72, and the KPUK sender added and bound here.
