@@ -719,6 +719,9 @@ def test_kpuk_desk_works_existing_contacts_with_messaging_off(team, rl72, admin_
     assert "Existing Tenant" in unassigned and "Existing Landlord" not in unassigned
     page = alice.get(path).text
     assert "Owner: <strong data-owner>Founder</strong>" in page and "Owns three flats in Leeds" in page
+    assert page.index('data-lead-actions') < page.index('id="timeline-h"')
+    assert 'aria-controls="lead-action-note"' in page and 'rows="10"' in page
+    assert page.index('id="lead-action-task"') < page.index(f'action="{path}/task"') < page.index('id="timeline-h"')
     assert re.findall(r"<span data-by>([^<]+)</span>", page) == ["Founder"]
     # Messaging off: no send form at all, only the explanation.
     assert f'action="{path}/send"' not in page and "No business sender matches this lead" in page
