@@ -75,7 +75,8 @@ class StaffCrmRefused(Exception):
 
 def staff_brands() -> list[str]:
     """The brands the sales desk offers, in the configured order."""
-    return [b for b in config.GHQ_STAFF_CRM_BRANDS if b in BRAND_LABELS]
+    configured_brands = (*config.GHQ_STAFF_CRM_BRANDS, *config.GHQ_STAFF_CRM_ADDITIONAL_BRANDS)
+    return list(dict.fromkeys(brand for brand in configured_brands if brand in BRAND_LABELS))
 
 
 def label(brand: str) -> str:
