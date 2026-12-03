@@ -1,0 +1,27 @@
+{% extends "app_base.html" %}
+{% set title = lessons[lesson].title ~ " | Staff training | Group HQ" %}
+{% block content %}
+<div class="training">
+  <p><a href="{{ url_for('training_home').path }}">← Staff training</a></p>
+  <header class="training-lesson-head">
+    <p class="eyebrow">Lesson {{ number }} of {{ lessons|length }} · {{ lessons[lesson].minutes }} min</p>
+    <h1>{{ lessons[lesson].title }}</h1>
+    <p class="training-intro">{{ lessons[lesson].summary }}</p>
+  </header>
+  <nav class="training-lesson-nav" aria-label="Training lessons">
+    {% for slug, item in lessons.items() %}
+    <a href="{{ url_for('training_lesson', lesson=slug).path }}"{% if slug == lesson %} aria-current="page"{% endif %}>{{ loop.index }}. {{ item.title }}</a>
+    {% endfor %}
+  </nav>
+  <article class="training-lesson-body">
+    {% include "training/" ~ lesson ~ ".html" %}
+  </article>
+  <footer class="training-lesson-next">
+    {% if next_lesson %}
+    <a class="btn btn-primary" href="{{ url_for('training_lesson', lesson=next_lesson).path }}">Next: {{ lessons[next_lesson].title }}</a>
+    {% else %}
+    <a class="btn btn-primary" href="/desk">Go to the sales desk</a>
+    {% endif %}
+  </footer>
+</div>
+{% endblock %}

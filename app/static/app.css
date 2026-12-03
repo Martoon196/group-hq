@@ -229,6 +229,55 @@ table.data td.detail { max-width: 46ch; word-break: break-word; }
 .workspace-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin: .7rem 0 1rem; }
 .workspace-card a:focus-visible { outline: 3px solid var(--green-deep); outline-offset: 3px; }
 @media (max-width: 1000px) { .workspace-grid { grid-template-columns: 1fr; } }
+
+/* Staff training */
+.training { max-width: 1180px; margin-inline: auto; }
+.training-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); align-items: center; gap: clamp(1.5rem, 4vw, 3rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--blush); padding: clamp(1.2rem, 4vw, 3rem); margin-bottom: 2.25rem; }
+.training-hero h1, .training-lesson-head h1 { margin-bottom: .4em; }
+.training-intro { max-width: 56ch; color: var(--muted); }
+.training-hero img { display: block; width: 100%; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+.training .eyebrow { color: var(--pink-deep); }
+.training .btn-primary { background: var(--pink-deep); }
+.training .btn-primary:hover { background: #8e124a; }
+.training h2 { font-size: clamp(1.45rem, 3vw, 1.9rem); }
+.training-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; list-style: none; margin: 0 0 1.6rem; padding: 0; }
+.training-card { display: flex; height: 100%; flex-direction: column; gap: .65rem; text-decoration: none; color: var(--ink); }
+.training-card:hover { color: var(--ink); border-color: var(--pink-deep); }
+.training-card > strong { color: var(--pink-deep); font-size: 1.2rem; line-height: 1.25; }
+.training-card > span:last-child { color: var(--muted); line-height: 1.45; }
+.training-card-meta { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .2rem .65rem; color: var(--muted); font-size: .85rem; font-weight: 700; }
+.training-reminder { border-left: 4px solid var(--pink-deep); border-radius: 0 var(--radius) var(--radius) 0; padding: 1.2rem 1.45rem; background: var(--paper); }
+.training-reminder h2 { font-size: 1.25rem; }
+.training-reminder > :last-child { margin-bottom: 0; }
+.training-lesson-nav { display: flex; flex-wrap: wrap; gap: .55rem; margin: 1.4rem 0; }
+.training-lesson-nav a { padding: .52rem .82rem; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); font-size: .92rem; }
+.training-lesson-nav a[aria-current] { color: var(--pink-deep); border-color: var(--pink-deep); background: var(--pink-soft); font-weight: 700; text-decoration: none; }
+.training-lesson-body { max-width: 900px; }
+.training-lesson-body > section { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(1rem, 3vw, 1.75rem); margin: 0 0 1rem; }
+.training-lesson-body > aside { margin-bottom: 1rem; }
+.training-lesson-body li + li { margin-top: .4rem; }
+.training-lesson-body ol { padding-left: 1.4rem; }
+.training-lesson-body > section > :last-child { margin-bottom: 0; }
+.training-examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 1.25rem; margin-bottom: 1rem; }
+.training-examples > div { min-width: 0; }
+.training-figure { margin: 1rem 0; }
+.training-figure a { display: inline-block; max-width: 100%; }
+.training-figure img { display: block; border: 1px solid var(--line); border-radius: 8px; }
+.training-figure figcaption { color: var(--muted); font-size: .88rem; line-height: 1.4; margin-top: .2rem; }
+.training-definitions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.training-definitions div { padding: .7rem .85rem; background: var(--mist); border-radius: 8px; }
+.training-definitions dt { font-weight: 700; }
+.training-definitions dd { margin: 0; }
+.training-questions details { border-top: 1px solid var(--line); padding: .75rem 0; }
+.training-questions summary { cursor: pointer; font-weight: 700; }
+.training-questions details p { margin: .5rem 0 0; }
+.training-lesson-next { margin-top: 1.5rem; }
+@media (max-width: 920px) {
+  .training-hero, .training-cards { grid-template-columns: 1fr; }
+}
+@media (max-width: 620px) {
+  .training-examples, .training-definitions { grid-template-columns: 1fr; }
+}
 @media (max-width: 560px) { .workspace-actions .btn { flex: 1 1 140px; justify-content: center; } }
 .wa-layout { display: grid; grid-template-columns: minmax(280px, .85fr) minmax(320px, 1.3fr); gap: 1.4rem; align-items: start; }
 .wa-connection, .wa-setup { min-width: 0; padding: 1.6rem; }

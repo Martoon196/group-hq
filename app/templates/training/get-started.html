@@ -1,0 +1,34 @@
+{% from "training/screenshots.html" import shot with context %}
+<section>
+  <h2>Sign in for the first time</h2>
+  <ol>
+    <li>Open Group HQ. Enter the work email and one-time password from the account owner, then choose <strong>Continue</strong>.</li>
+    <li>Scan the QR code with your authenticator app. Enter its six-digit code and choose <strong>Finish setup and log in</strong>. Keep the setup key and QR code private.</li>
+    <li>On <strong>Choose your password</strong>, use the one-time password in <strong>Current password</strong>. Enter your new password twice and choose <strong>Save new password</strong>.</li>
+  </ol>
+  <div class="training-examples">
+    {{ shot("01-sign-in.jpg", "Group HQ login with Email, Password, and Continue", 1250, 820, "Start with your work email.") }}
+    {{ shot("03-choose-password.jpg", "Choose your password with current, new and confirm password fields", 1250, 820, "Set your own password when prompted.") }}
+  </div>
+  <p>Use your new password and the current code from your authenticator app on future sign-ins.</p>
+  {{ shot("19-sign-in-code-prompt.jpg", "Returning sign-in screen with a blank six-digit code field", 1250, 820, "The code prompt after authenticator setup.") }}
+</section>
+
+<section>
+  <h2>Find your brand and queue</h2>
+  <p>Open <strong>Sales desk</strong>. If you land on <strong>Your brands</strong>, choose <strong>Open KPUK queue</strong>. Staff with one brand can land directly in its queue. If you see <strong>No brands yet</strong>, ask the account owner to check your access.</p>
+  {{ shot("04-sales-desk.jpg", "Your brands with the KPUK queue button", 1250, 820) }}
+  <dl class="training-definitions">
+    <div><dt>Shared queue</dt><dd>All leads for the brand.</dd></div>
+    <div><dt>Assigned to me</dt><dd>Leads you own.</dd></div>
+    <div><dt>Unassigned</dt><dd>Leads with no owner.</dd></div>
+  </dl>
+  <p>Use <strong>Next task</strong> to see the next action, its due time and who is doing it. Open your practice lead by selecting its name.</p>
+  {{ shot("05-shared-queue.jpg", "Shared queue with the three filters, lead owner, deal stage and next task", 1250, 820, "The outlined Log out button is at the bottom of the sidebar.") }}
+</section>
+
+<aside class="training-reminder">
+  <h2>Try it</h2>
+  <p>Open all three queue views. Find your practice lead and identify its next task. Keep the lead open for the next lesson.</p>
+  <p>If a code is rejected, check that your phone’s time is set automatically and try a fresh code. If you’re still blocked, tell the account owner which screen you reached and what it said.</p>
+</aside>

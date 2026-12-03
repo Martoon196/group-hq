@@ -1,0 +1,9 @@
+{% macro shot(filename, description, width, height, caption=none) %}
+<figure class="training-figure">
+  {% set src = url_for('screenshot', filename=filename).path %}
+  <a href="{{ src }}" target="_blank" rel="noopener" aria-label="Open screenshot in a new tab: {{ description }}">
+    <img src="{{ src }}" alt="{{ description }}" width="{{ width }}" height="{{ height }}" loading="lazy">
+  </a>
+  {% if caption %}<figcaption>{{ caption }}</figcaption>{% endif %}
+</figure>
+{% endmacro %}
