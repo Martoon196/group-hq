@@ -21,22 +21,22 @@
   <div class="stat"><strong>{{ columns[5].count + columns[6].count }}</strong><span>paid or onboarding</span></div>
 </div>
 
-<div class="board mt-2">
+<div class="pipeline-scroll mt-2" tabindex="0" role="region" aria-label="Franchise stages"><div class="pipeline-columns">
   {% for col in columns %}
-  <section class="column{% if col.stage == 'lost' %} is-lost{% endif %}">
-    <h2><span>{{ col.label }}</span><span class="count">{{ col.count }}</span></h2>
+  <section class="pipeline-column" data-stage-type="{{ 'lost' if col.stage == 'lost' else 'won' if col.stage in ('paid', 'onboarding') else 'open' }}">
+    <header><h3>{{ col.label }}</h3><span class="pipeline-count">{{ col.count }}</span></header>
     {% for o in col.rows %}
-    <a class="card" href="/franchise/{{ o.id }}">
+    <a class="pipeline-card franchise-pipeline-card" href="/franchise/{{ o.id }}">
       <strong>{{ o.person.name or o.person.person_key }}</strong>
       <span class="meta">{{ o.districts|join(", ") }}{% if o.band %} · {{ band_labels.get(o.band, o.band) }}{% endif %}</span>
       <span class="meta">{{ o.stage_changed_at | uk("%d %b") }}{% if overdue_by_opportunity.get(o.id) %} · <span class="overdue">{{ overdue_by_opportunity[o.id] }} overdue</span>{% elif open_by_opportunity.get(o.id) %} · {{ open_by_opportunity[o.id] }} open task{{ "s" if open_by_opportunity[o.id] != 1 else "" }}{% endif %}</span>
     </a>
     {% endfor %}
     {% if col.count > column_limit %}<a class="small" href="/franchise/list?stage={{ col.stage }}">All {{ col.count }}</a>{% endif %}
-    {% if not col.rows %}<span class="small muted">None</span>{% endif %}
+    {% if not col.rows %}<p class="pipeline-empty">No opportunities here</p>{% endif %}
   </section>
   {% endfor %}
-</div>
+</div></div>
 
 <div class="two-col mt-2">
   <section class="panel">

@@ -47,6 +47,11 @@
           {% if card.name and card.name != card.contactName %}<p>{{ card.name }}</p>{% endif %}
           <p class="help">{{ card.owner.name if card.owner else "Unassigned" }}{% if card.owner and card.owner.status == "revoked" %} (left){% endif %}{% if card.valueMinor %} · {{ ("£" if card.currency == "GBP" else card.currency ~ " ") ~ "{:,.2f}".format(card.valueMinor / 100) }}{% endif %}</p>
           {% if card.nextTask %}<p class="pipeline-next-task">{{ desk_icon("task") }}<span>{{ card.nextTask.title }}{% if card.nextTask.dueAt %}<small>{{ when(card.nextTask.dueAt) }}</small>{% endif %}</span></p>{% endif %}
+          <nav class="pipeline-card-actions" aria-label="Actions for {{ card.contactName }}">
+            {% for slug, label in (("call", "Log call"), ("note", "Add note"), ("task", "Add task"), ("send", "Send message")) %}
+            <a href="/desk/{{ brand }}/leads/{{ card.contactId }}#lead-action-{{ slug }}">{{ desk_icon(slug) }}{{ label }}</a>
+            {% endfor %}
+          </nav>
           {% if card.status == "open" and board.stages|length > 1 %}
           <details class="pipeline-move">
             <summary>Move</summary>

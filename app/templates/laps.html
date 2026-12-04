@@ -94,8 +94,8 @@
   </details>
   <div class="laps-board">
     {% for stage in pipeline %}
-    <section class="laps-column laps-{{ stage }}" aria-label="{{ labels[stage] }}">
-      <div class="laps-column-head"><h3><span class="hub-badge" aria-hidden="true">{{ labels[stage][0] }}</span>{{ labels[stage] }} <span class="laps-count">{{ columns[stage]|length }}</span></h3>
+    <section class="laps-column pipeline-column laps-{{ stage }}" data-stage-type="{{ 'won' if stage == 'sale' else 'open' }}" aria-label="{{ labels[stage] }}">
+      <div class="laps-column-head"><h3><span class="hub-badge" aria-hidden="true">{{ labels[stage][0] }}</span>{{ labels[stage] }} <span class="pipeline-count">{{ columns[stage]|length }}</span></h3>
         <span class="laps-column-total">{{ gbp(columns[stage]|selectattr('value_pence')|sum(attribute='value_pence')) }}{% if stage == 'sale' %}<br>last {{ sales_days }} days{% endif %}</span></div>
       {% for d in columns[stage] %}{{ card(d) }}{% else %}<p class="laps-empty">{{ "No sales in the last " ~ sales_days ~ " days." if stage == 'sale' else "Nothing here." }}</p>{% endfor %}
     </section>

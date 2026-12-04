@@ -462,6 +462,10 @@ table.data td.detail { max-width: 46ch; word-break: break-word; }
 .pipeline-next-task { display: flex; gap: .35rem; align-items: start; padding: .45rem; border-radius: 7px; background: var(--mist); }
 .pipeline-next-task .desk-icon { width: 16px; height: 16px; color: var(--column-ink); }
 .pipeline-next-task small { display: block; color: var(--muted); }
+.pipeline-card-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .3rem; margin: .55rem 0; }
+.pipeline-card-actions a { display: flex; align-items: center; gap: .25rem; min-height: 36px; padding: .2rem .34rem; border: 1px solid var(--column-line); border-radius: 7px; color: var(--column-ink); font-size: .8rem; line-height: 1.25; font-weight: 700; text-decoration: none; }
+.pipeline-card-actions a:hover,.pipeline-card-actions a:focus-visible { background: var(--column-bg); }
+.pipeline-card-actions .desk-icon { flex: none; width: 14px; height: 14px; }
 .pipeline-move summary { width: fit-content; padding-block: .3rem; cursor: pointer; color: var(--pink-deep); font-weight: 700; font-size: .88rem; }
 .pipeline-move form { display: grid; gap: .35rem; margin-top: .3rem; }
 .pipeline-move label { font-size: .8rem; }

@@ -57,7 +57,19 @@
     window.scrollTo({ top: scrollY, behavior: "instant" });
   }
 
-  showPanel("");
+  function openLinkedPanel() {
+    const target = document.getElementById(location.hash.slice(1));
+    const panel = target?.closest("[data-lead-panel]");
+    if (panel && workspace.contains(panel)) {
+      showPanel(panel.id);
+      target.scrollIntoView({ block: "start" });
+    } else {
+      showPanel("");
+    }
+  }
+
+  openLinkedPanel();
+  window.addEventListener("hashchange", openLinkedPanel);
 
   workspace.addEventListener("click", event => {
     const button = event.target.closest("[data-lead-actions] button");

@@ -4,16 +4,11 @@
 <style>
   .confirm { display: inline-block; font-size: .68rem; font-weight: 900; letter-spacing: .08em; background: #FFE2C2; color: #7A3E00; padding: .1rem .45rem; border-radius: 6px; vertical-align: middle; margin-left: .3rem; }
   .confirm-banner { border: 1px dashed var(--amber); background: #FFF7EA; color: #7A3E00; border-radius: 10px; padding: .7rem 1rem; margin-bottom: 1.2rem; font-size: .9rem; }
-  .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: .8rem; overflow-x: auto; padding-bottom: .6rem; }
-  .column { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem; min-width: 0; display: flex; flex-direction: column; gap: .5rem; }
-  .column h2 { font-size: .8rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 .3rem; display: flex; justify-content: space-between; }
-  .column h2 .count { color: var(--pink-deep); }
-  .column.is-lost { background: var(--mist); }
-  .card { display: block; text-decoration: none; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: .6rem .7rem; background: #fff; }
-  .card:hover { border-color: var(--pink); color: var(--ink); }
-  .card strong { display: block; font-size: .95rem; }
-  .card .meta { font-size: .78rem; color: var(--muted); display: block; }
-  .card .overdue { color: #9B1C4B; font-weight: 700; }
+  .franchise-pipeline-card { display: block; text-decoration: none; color: var(--ink); }
+.franchise-pipeline-card:hover { border-color: var(--column-ink); color: var(--ink); }
+.franchise-pipeline-card strong { display: block; font-size: .95rem; }
+.franchise-pipeline-card .meta { font-size: .82rem; color: var(--muted); display: block; }
+.franchise-pipeline-card .overdue { color: #9B1C4B; font-weight: 700; }
   .stage { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: .2rem .55rem; border-radius: 999px; background: var(--mist); color: var(--ink-2); }
   .stage-enquiry { background: #E8EEFF; color: #2B4A9B; }
   .stage-discovery { background: #E8EEFF; color: #2B4A9B; }
