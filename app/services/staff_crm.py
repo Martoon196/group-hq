@@ -22,7 +22,7 @@ from ..models import StaffBrandAccess, User, utcnow
 from .inbox_crm import signed_post
 
 BRAND_LABELS = {"piuk": "Prop Invest UK", "kp": "KPUK", "pp": "Property Predator", "mhp": "Martin Howard Property",
-                "hnh": "Hello New Home", "ordris": "Ordris", "group": "Group"}
+                "hnh": "Hello New Home", "ordris": "Ordris", "group": "Group", "hto": "Help the Orphans"}
 
 # Set by tests to an httpx.MockTransport; None in production (the real network).
 TRANSPORT = None
@@ -76,6 +76,8 @@ class StaffCrmRefused(Exception):
 def staff_brands() -> list[str]:
     """The brands the sales desk offers, in the configured order."""
     configured_brands = (*config.GHQ_STAFF_CRM_BRANDS, *config.GHQ_STAFF_CRM_ADDITIONAL_BRANDS)
+    if config.GHQ_STAFF_CRM_HTO_ENABLED:
+        configured_brands = (*configured_brands, "hto")
     return list(dict.fromkeys(brand for brand in configured_brands if brand in BRAND_LABELS))
 
 

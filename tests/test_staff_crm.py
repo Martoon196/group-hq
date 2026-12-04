@@ -970,3 +970,18 @@ def test_kpuk_follow_up_tasks_named_with_next_task_and_messaging_off(team, rl72,
     totals = {p["actor"]["name"]: (p["tasksCreated"], p["tasksCompleted"]) for p in report}
     assert totals == {"Alice Staff": (2, 1), "Bob Staff": (0, 2)}
     assert rl72.delivered == [] and not any(c["action"] == "staffSend" for c in rl72.calls)
+
+
+def test_charity_desk_requires_a_separate_brand_grant(monkeypatch):
+    monkeypatch.setattr(config, "GHQ_STAFF_CRM_BRANDS", ("kp",))
+    monkeypatch.setattr(config, "GHQ_STAFF_CRM_ADDITIONAL_BRANDS", ())
+    monkeypatch.setattr(config, "GHQ_STAFF_CRM_HTO_ENABLED", False)
+    assert staff_crm.staff_brands() == ["kp"]
+
+    monkeypatch.setattr(config, "GHQ_STAFF_CRM_HTO_ENABLED", True)
+    monkeypatch.setattr(staff_crm, "access_rows", lambda db, user: [])
+    admin = type("Admin", (), {"is_admin": True})()
+    member = type("Staff", (), {"is_admin": False})()
+    assert staff_crm.brands_for(None, admin) == ["kp", "hto"]
+    assert staff_crm.brands_for(None, member) == []
+    assert staff_crm.label("hto") == "Help the Orphans"
