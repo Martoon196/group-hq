@@ -40,6 +40,7 @@ GHQ_STAFF_CRM_BRANDS = tuple(b.strip() for b in os.environ.get("GHQ_STAFF_CRM_BR
 GHQ_STAFF_CRM_ADDITIONAL_BRANDS = tuple(
     brand.strip() for brand in os.environ.get("GHQ_STAFF_CRM_ADDITIONAL_BRANDS", "").split(",") if brand.strip()
 )
+GHQ_STAFF_CRM_HTO_ENABLED = os.environ.get("GHQ_STAFF_CRM_HTO_ENABLED", "") == "true"
 
 
 def normalise_database_url(url: str) -> str:
