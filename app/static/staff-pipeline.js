@@ -25,7 +25,7 @@
   workspace.addEventListener("dragstart", event => {
     const card = event.target.closest('[data-pipeline-card][draggable="true"]');
     if (!card) return;
-    if (saving || event.target.closest(".pipeline-move")) {
+    if (saving || event.target.closest("a,.pipeline-move")) {
       event.preventDefault();
       return;
     }

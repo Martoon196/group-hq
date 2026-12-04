@@ -50,14 +50,13 @@ table.data .num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .laps-add{margin-bottom:1.2rem}.laps-add summary{display:inline-block;cursor:pointer;list-style:none}.laps-add summary::-webkit-details-marker{display:none}
 .laps-add:not([open]){border:0;padding:0;background:none}
 .laps-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;align-items:start}
-.laps-column{background:linear-gradient(180deg,color-mix(in srgb,var(--stage) 9%,#fff),var(--mist) 9rem);border-radius:18px;border-top:5px solid var(--stage);padding:0 .75rem .8rem;min-width:0;max-height:46rem;overflow-y:auto;overscroll-behavior:contain}
-.laps-column-head{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.8rem .15rem .6rem;background:color-mix(in srgb,var(--stage) 9%,#fff);margin:0 -.75rem .5rem;padding-inline:.9rem;border-bottom:1px solid color-mix(in srgb,var(--stage) 22%,#fff)}
+.laps-column.pipeline-column{padding:0 .75rem .8rem;min-width:0;max-height:46rem;overflow-y:auto;overscroll-behavior:contain}
+.laps-column-head{color:var(--column-ink);position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.8rem .15rem .6rem;background:var(--column-bg);margin:0 -.75rem .5rem;padding-inline:.9rem;border-bottom:1px solid var(--column-line)}
 .laps-column-head h3{font-size:1rem;margin:0;display:flex;align-items:center;gap:.5rem}
 .laps-column-head .hub-badge{width:1.6rem;height:1.6rem;font-size:.82rem;box-shadow:none}
 .laps-column-total{font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
-.laps-count{background:#fff;border:1px solid var(--line);border-radius:999px;padding:.02rem .55rem;font-size:.82rem;font-variant-numeric:tabular-nums}
-.laps-empty{color:var(--muted);font-size:.9rem;margin:.4rem .15rem}
-.laps-card{background:#fff;border:1px solid var(--line);border-left:4px solid var(--stage);border-radius:14px;padding:.8rem .85rem;margin-bottom:.6rem;overflow-wrap:anywhere;transition:transform .15s,box-shadow .15s}
+.laps-empty{color:var(--column-ink);border:1px dashed var(--column-line);border-radius:10px;padding:.65rem;font-size:.85rem;margin:.4rem .15rem}
+.laps-card{background:#fff;border:1px solid var(--column-line);border-radius:11px;padding:.75rem .8rem;margin-bottom:.6rem;overflow-wrap:anywhere;transition:transform .15s,box-shadow .15s}
 .laps-card:hover{transform:translateY(-2px);box-shadow:0 10px 22px rgba(20,20,22,.10)}
 .laps-card.is-overdue{border-color:#9B1C4B;border-left-color:#9B1C4B}
 .laps-card header{display:flex;gap:.6rem;align-items:center}

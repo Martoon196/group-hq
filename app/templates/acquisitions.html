@@ -90,8 +90,8 @@
   </details>
   <div class="acq-board" tabindex="0" aria-label="Deals by stage; scroll sideways for later stages">
     {% for stage in pipeline %}
-    <section class="laps-column{% if stage == 'completed' %} is-done{% endif %}" aria-label="{{ labels[stage] }}">
-      <div class="laps-column-head"><h3><span class="acq-step" aria-hidden="true">{{ loop.index }}</span>{{ labels[stage] }} <span class="laps-count">{{ columns[stage]|length }}</span></h3>
+    <section class="laps-column pipeline-column{% if stage == 'completed' %} is-done{% endif %}" data-stage-type="{{ 'won' if stage == 'completed' else 'open' }}" aria-label="{{ labels[stage] }}">
+      <div class="laps-column-head"><h3><span class="acq-step" aria-hidden="true">{{ loop.index }}</span>{{ labels[stage] }} <span class="pipeline-count">{{ columns[stage]|length }}</span></h3>
         {% if stage == 'completed' %}<span class="laps-column-total">last {{ completed_days }} days</span>{% endif %}</div>
       {% for d in columns[stage] %}{{ card(d) }}{% else %}<p class="laps-empty">Nothing here.</p>{% endfor %}
     </section>
