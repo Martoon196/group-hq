@@ -524,7 +524,7 @@ def test_staff_training_walkthroughs_require_sign_in_and_keep_owner_guide_separa
     training_path = "/desk/training"
     screenshot_path = f"{training_path}/screenshots/05-shared-queue.jpg"
     owner_screenshot = f"{training_path}/screenshots/17-staff-access.jpg"
-    for path in (training_path, f"{training_path}/get-started", screenshot_path):
+    for path in (training_path, f"{training_path}/get-started", f"{training_path}/compliance", screenshot_path):
         response = client.get(path)
         assert response.status_code == 303
         assert response.headers["location"] == f"/login?next={path}"
@@ -535,10 +535,16 @@ def test_staff_training_walkthroughs_require_sign_in_and_keep_owner_guide_separa
     assert home.status_code == 200
     assert home.headers["cache-control"] == "no-store"
     assert "Staff training" in home.text
-    for slug in ("get-started", "work-a-lead", "practice"):
+    for slug in ("get-started", "compliance", "work-a-lead", "practice"):
         path = f"{training_path}/{slug}"
         assert f'href="{path}"' in home.text
         assert alice.get(path).status_code == 200
+
+    compliance = alice.get(f"{training_path}/compliance").text
+    assert 'aria-label="Compliance topics"' in compliance
+    assert 'id="knowledge-check"' in compliance
+    assert '06-contact-preferences.jpg' in compliance
+    assert 'Next: Work a lead from start to finish' in compliance
 
     image = alice.get(screenshot_path)
     assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"

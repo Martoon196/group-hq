@@ -15,6 +15,11 @@ LESSONS = {
         "minutes": 10,
         "summary": "Set up your login, find your brand and open your first practice lead.",
     },
+    "compliance": {
+        "title": "Compliance for calls, deals and donations",
+        "minutes": 35,
+        "summary": "Check contact permissions, record investor conversations safely, and know when to hand a decision to the right person.",
+    },
     "work-a-lead": {
         "title": "Work a lead from start to finish",
         "minutes": 25,
